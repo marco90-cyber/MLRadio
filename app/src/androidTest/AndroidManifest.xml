@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <queries>
+        <package android:name="com.marco.mlradio" />
+    </queries>
+
+    <application>
+        <!-- l'automobile finta: gira nell'app di prova, quindi per Android è un'app diversa da MLRadio -->
+        <activity
+            android:name="com.marco.mlradio.CarActivity"
+            android:exported="true"
+            android:launchMode="singleTask" />
+    </application>
+</manifest>

@@ -13,13 +13,41 @@ run() {
   if grep -qE "FAILURES!!!|Process crashed|INSTRUMENTATION_FAILED|shortMsg" ultimo.txt || ! grep -qE "^OK \([1-9][0-9]* tests?\)" ultimo.txt; then bad=1; fi
 }
 run -e notClass $P.ColdStartTest
-# ogni chiamata è un avvio nuovo dell'app
-run -e class $P.ColdStartTest#a_listenOnce
-run -e class $P.ColdStartTest#b_carPressesPlay
+run -e class $P.ColdStartTest
+
+# Da qui MLRadio gira da sola, come sul telefono: chiusa del tutto, la comanda soltanto l'auto (un'altra app).
+AUTO=""
+esito() { echo "Auto · $1"; AUTO="$AUTO"$'\n'"Auto · $1"; }
+auto() { adb shell am start -n $P.test/$P.CarActivity --es cmd "$1" ${2:+--es arg "$(printf %s "$2" | base64 -w0 | tr '+/' '-_')"} >/dev/null; }
+stato() { adb shell dumpsys media_session | grep -A15 "package=$P" | grep -m1 -oE "state=(PlaybackState \{state=)?[A-Z]+"; }
+suona() { for _ in $(seq 40); do stato | grep -q PLAYING && return 0; sleep 0.5; done; return 1; }
+in_primo_piano() { adb shell dumpsys activity services $P/.audio.PlaybackService | grep -q "isForeground=true"; }
+verifica() { # descrizione
+  if suona && in_primo_piano; then esito "$1: OK"; else
+    bad=1; esito "$1: NON RIUSCITO ($(stato), primo piano: $(in_primo_piano && echo sì || echo no))"
+    adb logcat -d -t 600 | grep -E "AutoFinta|ocus|oreground|MLRadio|FATAL" | tail -25
+  fi
+}
+adb logcat -d -s AndroidRuntime:E AS.HardeningEnforcer:V > logcat.txt
+adb logcat -c
+python3 tools/radio_finta.py 18555 &
+RADIO=$!
+adb reverse tcp:18555 tcp:18555
+adb shell am force-stop $P.test; adb shell am force-stop $P
+auto play; verifica "app chiusa, l'auto preme play"
+n=$(curl -s http://127.0.0.1:18555/conta); [ "$n" = 1 ] || { bad=1; esito "collegamenti aperti: $n invece di 1"; }
+sleep 12 # finiti i dieci secondi in cui Android concede di ripartire dal sottofondo
+curl -s http://127.0.0.1:18555/stacca >/dev/null; sleep 12
+verifica "il server stacca mentre c'è un'altra app davanti"
+adb shell am force-stop $P.test; adb shell am force-stop $P
+auto id "mlradio_favorites#custom-fissa"; verifica "app chiusa, scelta di un preferito"
+auto pausa; sleep 15; auto play; verifica "pausa lunga e di nuovo play"
+kill $RADIO
 adb pull /sdcard/Android/data/$P/files/prova prova || true
-adb logcat -d -s AndroidRuntime:E TestRunner:I > logcat.txt || true
+adb logcat -d -s AndroidRuntime:E AutoFinta:V AS.HardeningEnforcer:V MSessionService:E >> logcat.txt || true
 echo "=== RAPPORTO"
 cat prova/esito.txt 2>/dev/null
+echo "$AUTO"
 echo "--- ultime righe del registro dell'app"
 tail -80 prova/registro.txt 2>/dev/null | cut -c1-220
 echo "=== FINE RAPPORTO"

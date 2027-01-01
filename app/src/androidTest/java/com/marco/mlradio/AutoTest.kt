@@ -26,7 +26,12 @@ import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
-/** Si collega all'app come fa Android Auto: sfoglia, chiede i loghi, cerca e preme i tasti dell'auto. */
+/** Comando dato da adb: esegue e restituisce quello che ha scritto. */
+private fun shell(c: String): String = android.os.ParcelFileDescriptor.AutoCloseInputStream(
+    InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(c)
+).use { String(it.readBytes()) }
+
+/** Si collega all'app come fa Android Auto: sfoglia e legge lo schermo dell'auto; i tasti li preme [CarActivity], da un'altra app. */
 class Car(private val app: MLRadioApp) {
     private val inst = InstrumentationRegistry.getInstrumentation()
     private lateinit var browser: MediaBrowser
@@ -57,6 +62,11 @@ class Car(private val app: MLRadioApp) {
     }
 
     val root: String get() = browser.root
+
+    fun press(cmd: String, arg: String = "") {
+        val b64 = android.util.Base64.encodeToString(arg.toByteArray(), android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP)
+        shell("am start -n com.marco.mlradio.test/com.marco.mlradio.CarActivity --es cmd $cmd" + if (arg.isEmpty()) "" else " --es arg $b64")
+    }
 
     fun open(id: String): List<MediaBrowser.MediaItem> {
         val done = CountDownLatch(1)
@@ -106,12 +116,7 @@ class AutoTest {
         while (!ui(done)) {
             val e = app.engine
             if (System.currentTimeMillis() > end) {
-                val sh = { c: String ->
-                    android.os.ParcelFileDescriptor.AutoCloseInputStream(inst.uiAutomation.executeShellCommand(c)).use { String(it.readBytes()) }
-                }
-                note("DIAGNOSI $what: playWhenReady=${ui { e.player.playWhenReady }} stato=${ui { e.player.playbackState }}")
-                note(sh("dumpsys audio").lines().filter { l -> "ocus" in l }.takeLast(25).joinToString("\n"))
-                note(sh("logcat -d -t 400").lines().filter { l -> "ocus" in l || "oreground" in l }.takeLast(15).joinToString("\n"))
+                note("DIAGNOSI $what: " + shell("logcat -d -t 500").lines().filter { l -> "ocus" in l || "AutoFinta" in l || "oreground" in l }.takeLast(15).joinToString("\n"))
                 throw AssertionError("$what: stato ${ui { e.state }}, radio ${ui { e.currentStation?.name }}, errore ${ui { e.errorText }}")
             }
             Thread.sleep(100)
@@ -144,33 +149,33 @@ class AutoTest {
         assertEquals(listOf("Auto Uno", "Auto Due", "Auto Tre"), titles(favs))
 
         // dalla seconda radio dei preferiti, «successiva» resta nei preferiti anche dopo aver sfogliato altro
-        car.controller.transportControls.playFromMediaId(favs[1].mediaId!!, null)
+        car.press("id", favs[1].mediaId!!)
         waitFor("la radio scelta in auto non parte") { playing == "Auto Due" }
         waitFor("l'auto non riceve il brano") { car.controller.metadata?.description?.title.toString() == "Marea" }
         assertNotNull("manca l'immagine nella schermata d'ascolto", ui { car.controller.metadata })
         assertEquals(favs[1].mediaId, ui { car.controller.metadata?.description?.mediaId })
         waitFor("la radio non entra nei recenti") { app.recent.items.firstOrNull()?.name == "Auto Due" }
         assertEquals("Auto Due", titles(car.open(AutoLibrary.RECENT)).first())
-        car.controller.transportControls.skipToNext()
+        car.press("successiva")
         waitFor("«successiva» non funziona") { playing == "Auto Tre" }
-        car.controller.transportControls.skipToNext()
+        car.press("successiva")
         waitFor("«successiva» esce dai preferiti") { playing == "Auto Uno" }
 
-        car.controller.transportControls.pause()
+        car.press("pausa")
         waitFor("la pausa dall'auto non arriva") { app.engine.state == EngineState.PAUSED }
-        car.controller.transportControls.play()
+        car.press("play")
         waitFor("il play dall'auto non riparte") { playing == "Auto Uno" }
         note("schede, preferiti, recenti, successiva, pausa: OK")
     }
 
     @Test
     fun voice() {
-        car.controller.transportControls.playFromSearch("auto tre", null)
+        car.press("voce", "auto tre")
         waitFor("la richiesta a voce non parte") { playing == "Auto Tre" }
         assertEquals("a voce un preferito porta con sé i preferiti", 3, ui { app.engine.queue.size })
-        car.controller.transportControls.pause()
+        car.press("pausa")
         waitFor("la pausa non arriva") { app.engine.state == EngineState.PAUSED }
-        car.controller.transportControls.playFromSearch("", null)
+        car.press("voce", "")
         waitFor("«metti la radio» non riparte") { playing == "Auto Tre" }
         note("comandi a voce: OK")
     }
@@ -178,7 +183,7 @@ class AutoTest {
     @Test
     fun tunnel() {
         val favs = car.open(AutoLibrary.FAVORITES)
-        car.controller.transportControls.playFromMediaId(favs[0].mediaId!!, null)
+        car.press("id", favs[0].mediaId!!)
         waitFor("la radio non parte") { playing == "Auto Uno" }
         Thread.sleep(2000)
         val before = radio.connections
@@ -241,7 +246,7 @@ class AutoTest {
             }
             File(report, "8-loghi-auto.jpg").outputStream().use { sheet.compress(Bitmap.CompressFormat.JPEG, 85, it) }
 
-            car.controller.transportControls.playFromSearch("radio deejay", null)
+            car.press("voce", "radio deejay")
             waitFor("ricerca a voce") { app.engine.currentStation?.name?.contains("deejay", true) == true }
             note("a voce «radio deejay» → ${ui { app.engine.currentStation?.name }} (${ui { app.engine.queue.size }} in coda)")
         } catch (e: Throwable) {
@@ -267,45 +272,31 @@ class AutoTest {
     }
 }
 
-/** Due avvii separati: nel secondo l'app non è mai stata aperta e l'auto preme soltanto play. */
+/**
+ * Prepara l'avvio a freddo: un preferito ascoltato una volta. Il seguito è in tools/prova_su_android.sh,
+ * con MLRadio chiusa davvero e nessuna prova che la tiene in vita.
+ */
 @RunWith(AndroidJUnit4::class)
 class ColdStartTest {
     private val inst = InstrumentationRegistry.getInstrumentation()
     private val app = inst.targetContext.applicationContext as MLRadioApp
     private val fixed = Station(uuid = "custom-fissa", name = "Radio Fissa", url = "http://127.0.0.1:18555/fissa", custom = true)
 
-    private fun waitPlaying(what: String) {
+    @Test
+    fun listenOnce() {
+        val radio = FakeRadio(18555)
+        val car = Car(app).connect()
+        inst.runOnMainSync { app.favorites.replaceAll(listOf(fixed)) }
+        car.press("id", car.open(AutoLibrary.FAVORITES)[0].mediaId!!)
         val end = System.currentTimeMillis() + 20_000
         var ok = false
         while (!ok) {
             inst.runOnMainSync { ok = app.engine.state == EngineState.PLAYING && app.engine.currentStation?.name == fixed.name }
-            if (!ok && System.currentTimeMillis() > end) throw AssertionError("$what: ${app.engine.state}, ${app.engine.currentStation?.name}")
+            if (!ok && System.currentTimeMillis() > end) throw AssertionError("la radio non parte: ${app.engine.state}")
             Thread.sleep(100)
         }
-    }
-
-    @Test
-    fun a_listenOnce() {
-        val radio = FakeRadio(18555)
-        inst.runOnMainSync {
-            app.favorites.replaceAll(listOf(fixed))
-            app.engine.play(fixed, listOf(fixed))
-        }
-        waitPlaying("la radio non parte")
-        inst.runOnMainSync { app.engine.controls.pause() }
+        car.press("pausa")
         Thread.sleep(1500)
-        radio.close()
-    }
-
-    @Test
-    fun b_carPressesPlay() {
-        val radio = FakeRadio(18555)
-        val car = Car(app).connect()
-        car.controller.transportControls.play()
-        waitPlaying("con l'app mai aperta il play dell'auto non fa partire l'ultima radio")
-        assertEquals("un solo collegamento", 1, radio.connections)
-        File(app.getExternalFilesDir(null), "prova/esito.txt").appendText("Auto · play ad app chiusa: OK\n")
-        inst.runOnMainSync { app.engine.controls.pause() }
         car.close()
         radio.close()
     }
