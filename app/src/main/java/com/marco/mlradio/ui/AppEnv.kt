@@ -57,7 +57,9 @@ class AppEnv(val app: MLRadioApp) {
     /** Da «Ascoltate di recente»: se è un preferito la scala di sintonia è quella dei preferiti. */
     fun playRecent(st: Station) {
         val favs = favorites.items
-        play(st, if (favs.any { it.uuid == st.uuid }) favs else recent.items)
+        // i preferiti hanno l'indirizzo aggiornato a ogni avvio, le recenti quello dell'ultimo ascolto
+        val fav = favs.firstOrNull { it.uuid == st.uuid }
+        if (fav != null) play(fav, favs) else play(st, recent.items)
     }
 
     /** Salva il nuovo ordine dei preferiti, anche per i tasti precedente/successiva. */

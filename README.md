@@ -26,7 +26,7 @@ Requisiti: Android 13 (API 33) o successivo.
 
 ## Build
 
-L'APK viene compilato da GitHub Actions a ogni push e pubblicato nelle [Releases](../../releases). Le novità della versione si scrivono in `NOVITA.md`.
+L'APK viene compilato da GitHub Actions a ogni push e pubblicato nelle [Releases](../../releases), ma solo dopo una prova su un Android vero (emulatore): l'app ascolta una radio finta che manda i titoli e si usa toccando lo schermo (`DeviceTest`, `tools/prova_su_android.sh`). Le novità della versione si scrivono in `NOVITA.md`.
 
 Nel messaggio del commit, `[bozza]` compila senza pubblicare e `[schermate]` prova i gesti (`GesturesTest`) e disegna le schermate dell'app (`ScreenshotTest`).
 
