@@ -184,9 +184,18 @@ jobs:
           gradle-version: 8.9
 
       - name: Disegna le schermate
+        shell: bash
         run: |
+          set +e
           export ANDROID_NDK_VERSION=$(ls "$ANDROID_HOME/ndk" | sort -V | tail -1)
-          gradle :app:testDebugUnitTest -Pschermate --stacktrace
+          # Robolectric scarica Android da Maven durante le prove e ogni tanto il download viene rifiutato
+          for i in 1 2 3; do
+            gradle :app:testDebugUnitTest -Pschermate --stacktrace 2>&1 | tee prove.txt
+            [ "${PIPESTATUS[0]}" = 0 ] && exit 0
+            grep -q MavenArtifactFetcher prove.txt || exit 1
+            sleep 45
+          done
+          exit 1
 
       - name: Esito delle prove
         if: always()

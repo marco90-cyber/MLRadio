@@ -10,7 +10,6 @@ import androidx.test.uiautomator.BySelector
 import androidx.test.uiautomator.Direction
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.UiObject2
-import androidx.test.uiautomator.Until
 import com.marco.mlradio.audio.EngineState
 import com.marco.mlradio.audio.NativeDsp
 import com.marco.mlradio.data.RadioApi
@@ -65,14 +64,21 @@ class DeviceTest {
     }
 
     private fun find(what: BySelector, ms: Long = 10_000): UiObject2 {
-        val o = device.wait(Until.findObject(what), ms)
+        // si rilegge lo schermo ogni volta: UiAutomator può tenere una copia vecchia dei testi
+        val end = System.currentTimeMillis() + ms
+        var o: UiObject2? = null
+        while (o == null && System.currentTimeMillis() < end) {
+            inst.uiAutomation.clearCache()
+            o = device.findObject(what)
+            if (o == null) Thread.sleep(150)
+        }
         if (o == null) {
             shot("errore-${errors++}")
             device.dumpWindowHierarchy(File(report, "errore.xml"))
             note("mancava $what; testi: " + Regex("text=\"([^\"]+)\"").findAll(File(report, "errore.xml").readText()).map { it.groupValues[1] }.joinToString(" | "))
         }
         assertNotNull("sullo schermo manca $what", o)
-        return o
+        return o!!
     }
 
     private fun waitFor(what: String, ms: Long = 20_000, done: () -> Boolean) {
