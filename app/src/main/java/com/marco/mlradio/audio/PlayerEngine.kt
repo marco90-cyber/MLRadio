@@ -127,6 +127,9 @@ class PlayerEngine(
         private set
     private var online = true
     private var networkErrorAt = 0L
+
+    /** Momento in cui il flusso ha iniziato a suonare (0 = non ancora). */
+    private var connectedAt = 0L
     private var coverJob: Job? = null
     private val loadControl = RadioLoadControl()
     private var connectedOnce = false
@@ -208,10 +211,15 @@ class PlayerEngine(
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_READY && !resolving) {
                     connectedOnce = true
-                    attempts = 0
+                    if (connectedAt == 0L) connectedAt = SystemClock.elapsedRealtime()
                     notice = null
                     networkErrorAt = 0L
                     currentStation?.let { recent.pushFirst(it, MAX_RECENT) }
+                }
+                // una diretta non finisce: se il flusso si chiude è il server che ha staccato, ci si ricollega
+                if (playbackState == Player.STATE_ENDED && !resolving && player.playWhenReady && player.isCurrentMediaItemLive) {
+                    AppLog.w("Audio", "Il server ha chiuso il flusso")
+                    currentStation?.let { recover(it, network = true, "La radio ha chiuso il collegamento. Riprova più tardi.") }
                 }
                 refreshState()
             }
@@ -298,7 +306,8 @@ class PlayerEngine(
 
             override fun onPlayerError(error: PlaybackException) {
                 AppLog.e("Audio", "Errore di riproduzione: ${error.errorCodeName}", error)
-                handleError(error)
+                // errore della radio precedente mentre si cerca quella nuova: non la riguarda
+                if (!resolving) handleError(error)
             }
         })
         watchNetwork()
@@ -466,6 +475,7 @@ class PlayerEngine(
             notice = null
         }
         networkErrorAt = 0L
+        connectedAt = 0L
         pauseStartedAt = 0L
         resetStreamInfo()
         resolving = true
@@ -501,7 +511,8 @@ class PlayerEngine(
     private fun setItem(st: Station, url: String) {
         player.setMediaItem(StationItems.playItem(st, url))
         player.prepare()
-        player.play()
+        // dal player con le dissolvenze: dopo una pausa il volume è a zero e va riportato su
+        controls.play()
         refreshState()
     }
 
@@ -536,14 +547,20 @@ class PlayerEngine(
             refreshState()
             return
         }
-        // 1) un altro indirizzo della stessa radio
+        // prima un altro indirizzo della stessa radio
         if (urlIndex + 1 < urls.size) {
             urlIndex++
             setItem(st, urls[urlIndex])
             return
         }
-        // 2) nuovi tentativi, ripartendo dalla ricerca dell'indirizzo aggiornato
-        val network = RetryPolicy.isNetwork(error.errorCode)
+        recover(st, RetryPolicy.isNetwork(error.errorCode), explain(error))
+    }
+
+    /** Nuovi tentativi, ripartendo dalla ricerca dell'indirizzo aggiornato; finiti quelli si mostra [message]. */
+    private fun recover(st: Station, network: Boolean, message: String) {
+        // se aveva suonato per un po' è un problema nuovo: i tentativi ripartono da capo
+        if (connectedAt > 0L && SystemClock.elapsedRealtime() - connectedAt > STEADY_MS) attempts = 0
+        connectedAt = 0L
         attempts++
         val wait = RetryPolicy.delayMs(network, attempts)
         if (wait != null) {
@@ -558,10 +575,10 @@ class PlayerEngine(
             refreshState()
             return
         }
-        // 3) ci si ferma; se torna la rete entro poco la radio riparte da sola
+        // ci si ferma; se torna la rete entro poco la radio riparte da sola
         if (network) networkErrorAt = SystemClock.elapsedRealtime()
         needsRestart = true
-        errorText = explain(error)
+        errorText = message
         refreshState()
     }
 
@@ -715,6 +732,9 @@ class PlayerEngine(
         /** Attesa massima dell'indirizzo aggiornato prima di partire con quello noto. */
         private const val RESOLVE_MS = 1_500L
         private const val MAX_RECENT = 12
+
+        /** Ascolto continuo oltre il quale una caduta conta come un problema nuovo. */
+        private const val STEADY_MS = 10_000L
     }
 
     /** Volume multimediale del telefono come fattore lineare (0 dB = 1), per la loudness. */

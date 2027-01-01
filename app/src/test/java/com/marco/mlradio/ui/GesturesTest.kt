@@ -203,5 +203,65 @@ class GesturesTest {
         assertEquals(EngineState.CONNECTING, env.engine.state)
     }
 
+    /** Piccolo server che manda [ms] di silenzio (WAV senza lunghezza, come una diretta) e poi stacca. */
+    private fun liveServer(ms: Int): java.net.ServerSocket {
+        val server = java.net.ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1"))
+        Thread {
+            try {
+                while (true) {
+                    val c = server.accept()
+                    Thread {
+                        try {
+                            val r = c.getInputStream().bufferedReader()
+                            while (!r.readLine().isNullOrEmpty()) Unit
+                            val o = c.getOutputStream()
+                            o.write("HTTP/1.1 200 OK\r\nContent-Type: audio/wav\r\nConnection: close\r\n\r\n".toByteArray())
+                            val h = java.nio.ByteBuffer.allocate(44).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                            h.put("RIFF".toByteArray()).putInt(-1).put("WAVEfmt ".toByteArray()).putInt(16)
+                            h.putShort(1).putShort(2).putInt(44100).putInt(176400).putShort(4).putShort(16)
+                            h.put("data".toByteArray()).putInt(-1)
+                            o.write(h.array())
+                            o.write(ByteArray(176400 * ms / 1000 / 4 * 4))
+                            o.flush()
+                            if (ms >= 60_000) Thread.sleep(60_000)
+                        } catch (_: Exception) {
+                        } finally {
+                            c.close()
+                        }
+                    }.apply { isDaemon = true }.start()
+                }
+            } catch (_: Exception) {
+            }
+        }.apply { isDaemon = true }.start()
+        return server
+    }
+
+    private fun waitFor(what: String, ms: Long = 20_000, done: () -> Boolean) {
+        val end = System.currentTimeMillis() + ms
+        while (!done()) {
+            assertTrue("$what (stato ${env.engine.state}, errore ${env.engine.errorText})", System.currentTimeMillis() < end)
+            Thread.sleep(10)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(10))
+        }
+    }
+
+    @Test
+    fun changingStationAfterAPauseIsNotSilent() {
+        liveServer(60_000).use { server ->
+            val a = Station("custom-a", "Uno", "http://127.0.0.1:${server.localPort}/a", custom = true)
+            val b = Station("custom-b", "Due", "http://127.0.0.1:${server.localPort}/b", custom = true)
+            env.engine.play(a, listOf(a, b))
+            waitFor("la prima radio non parte") { env.engine.state == EngineState.PLAYING }
+            assertEquals("Uno", app.recent.items.first().name)
+            env.engine.togglePlayPause()
+            waitFor("la pausa non arriva") { env.engine.state == EngineState.PAUSED }
+            env.engine.play(b, listOf(a, b))
+            waitFor("la seconda radio non parte") { env.engine.state == EngineState.PLAYING }
+            waitFor("la seconda radio resta muta") { env.engine.player.volume > 0.99f }
+            // titolo e radio arrivano alla notifica e all'auto
+            assertEquals("Due", env.engine.player.mediaMetadata.artist.toString())
+        }
+    }
+
     private fun Int.dp(): Float = this * app.resources.displayMetrics.density
 }
