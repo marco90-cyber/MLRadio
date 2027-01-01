@@ -11,6 +11,8 @@ adb pull /sdcard/Android/data/$P/files/prova prova || true
 adb logcat -d -s AndroidRuntime:E TestRunner:I > logcat.txt || true
 echo "=== RAPPORTO"
 cat prova/esito.txt 2>/dev/null
+echo "--- ultime righe del registro dell'app"
+tail -60 prova/registro.txt 2>/dev/null | cut -c1-220
 echo "=== FINE RAPPORTO"
 if grep -qE "FAILURES!!!|Process crashed|INSTRUMENTATION_FAILED|shortMsg" instrument.txt || ! grep -qE "^OK \([1-9][0-9]* tests?\)" instrument.txt; then
   grep -A25 "FATAL EXCEPTION" logcat.txt | head -60

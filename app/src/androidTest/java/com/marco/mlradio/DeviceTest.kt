@@ -73,7 +73,10 @@ class DeviceTest {
             if (System.currentTimeMillis() > end) {
                 shot("errore")
                 val e = app.engine
-                throw AssertionError("$what: stato ${ui { e.state }}, brano «${ui { e.nowPlaying }}», errore ${ui { e.errorText }}")
+                throw AssertionError(
+                    "$what: stato ${ui { e.state }}, brano «${ui { e.nowPlaying }}», errore ${ui { e.errorText }}, " +
+                        "posizione ${ui { e.player.currentPosition }} ms, buffer ${ui { e.bufferedMs() }} ms, collegamenti ${radio.connections}"
+                )
             }
             Thread.sleep(100)
         }
@@ -94,8 +97,10 @@ class DeviceTest {
 
     @After
     fun close() {
+        note("fine prova: posizione ${ui { app.engine.player.currentPosition }} ms")
         ui { app.engine.controls.pause() }
         radio.close()
+        File(report, "registro.txt").writeText(com.marco.mlradio.util.AppLog.text())
     }
 
     @Test
@@ -128,7 +133,8 @@ class DeviceTest {
 
         // la radio cambia brano
         radio.title = "Gli Argini - Ponte rosso"
-        find(By.text("Ponte rosso"), 30_000)
+        waitFor("il nuovo titolo non arriva", 30_000) { app.engine.nowPlaying == radio.title }
+        find(By.text("Ponte rosso"))
         assertTrue("l'audio si è interrotto al cambio di titolo", ui { app.engine.state } == EngineState.PLAYING)
 
         // scala di sintonia

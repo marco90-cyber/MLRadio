@@ -96,6 +96,10 @@ jobs:
   # Un Android vero (emulatore): l'app si installa, suona una radio di prova e si usa toccando lo schermo.
   telefono:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        audio: [nessuno, finto]
     steps:
       - uses: actions/checkout@v4
 
@@ -118,6 +122,14 @@ jobs:
       - name: Compila
         run: gradle :app:assembleDebug :app:assembleDebugAndroidTest --stacktrace
 
+      - name: Scheda audio finta
+        if: matrix.audio == 'finto'
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq pulseaudio
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=finta
+          pactl set-default-sink finta
+
       - name: Prova su Android
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -126,6 +138,7 @@ jobs:
           arch: x86_64
           profile: pixel_7
           disable-animations: false
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-boot-anim ${{ matrix.audio == 'nessuno' && '-noaudio' || '' }}
           script: ./tools/prova_su_android.sh
 
       - name: Schermate della prova nel registro
@@ -140,7 +153,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: prova-su-android
+          name: prova-su-android-${{ matrix.audio }}
           path: |
             prova
             instrument.txt
