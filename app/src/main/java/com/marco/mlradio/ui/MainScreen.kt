@@ -45,6 +45,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -68,6 +69,7 @@ fun MainScreen(env: AppEnv) {
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
     Box(Modifier.fillMaxSize()) {
         Scaffold(
+            modifier = hiddenIf(env.showPlayer || env.showEq || env.showAbout),
             contentWindowInsets = WindowInsets(0),
             bottomBar = {
                 Column {
@@ -110,7 +112,7 @@ fun MainScreen(env: AppEnv) {
             visible = env.showPlayer,
             enter = slideInVertically(tween(Motion.ALL_APPS_OPEN, easing = Motion.EmphasizedDecelerate)) { it },
             exit = slideOutVertically(tween(Motion.SHEET, easing = Motion.StandardAccelerate)) { it },
-        ) { PlayerScreen(env) }
+        ) { Box(hiddenIf(env.showEq)) { PlayerScreen(env) } }
         if (env.showAbout) AboutScreen(env)
         if (env.showEq) {
             Box(Modifier.fillMaxSize().blockTouches()) { EqualizerScreen(env) }
@@ -121,6 +123,9 @@ fun MainScreen(env: AppEnv) {
     }
 }
 }
+
+/** Una schermata coperta da un'altra non deve essere letta né premuta da TalkBack e simili. */
+private fun hiddenIf(covered: Boolean): Modifier = if (covered) Modifier.clearAndSetSemantics { } else Modifier
 
 /** Barra con la radio in ascolto: si tocca (o si trascina in su) per aprire il player. */
 @Composable
