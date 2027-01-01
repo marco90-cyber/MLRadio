@@ -120,6 +120,14 @@ jobs:
           export ANDROID_NDK_VERSION=$(ls "$ANDROID_HOME/ndk" | sort -V | tail -1)
           gradle :app:testDebugUnitTest -Pschermate --stacktrace
 
+      - name: Esito delle prove
+        if: always()
+        run: |
+          for f in app/build/test-results/testDebugUnitTest/*.xml; do
+            grep -m1 -o '<testsuite name="[^"]*" tests="[0-9]*" skipped="[0-9]*" failures="[0-9]*" errors="[0-9]*"' "$f"
+            grep -o '<testcase name="[^"]*"' "$f"
+          done
+
       - name: Mostra le schermate nel registro
         if: always()
         run: |
