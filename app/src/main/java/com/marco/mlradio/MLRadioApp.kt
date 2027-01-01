@@ -48,11 +48,12 @@ open class MLRadioApp : Application() {
         settings = Settings(this)
         AppLog.verbose = settings.verboseLog
         com.marco.mlradio.data.Logos.init(this, appScope)
+        com.marco.mlradio.data.RadioApi.cache = com.marco.mlradio.data.DiskCache(java.io.File(cacheDir, "elenchi"))
         favorites = StationStore(this, "favorites")
         custom = StationStore(this, "custom")
         recent = StationStore(this, "recent")
         history = HistoryStore(this, appScope)
-        directory = StationDirectory(favorites, custom)
+        directory = StationDirectory(favorites, custom, recent)
         haptics = Haptics(this, settings)
         engine = PlayerEngine(this, settings, history, recent, appScope)
         engine.restoreQueue(favorites.items)

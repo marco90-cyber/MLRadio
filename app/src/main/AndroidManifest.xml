@@ -55,6 +55,12 @@
             </intent-filter>
         </service>
 
+        <!-- Loghi delle radio per Android Auto: sola lettura, solo radio conosciute dall'app -->
+        <provider
+            android:name=".audio.LogoProvider"
+            android:authorities="com.marco.mlradio.logos"
+            android:exported="true" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.files"

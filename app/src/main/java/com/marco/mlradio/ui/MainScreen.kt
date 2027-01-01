@@ -154,7 +154,7 @@ private fun MiniPlayer(env: AppEnv) {
                 )
                 val sub = when (engine.state) {
                     EngineState.CONNECTING -> engine.notice ?: "Connessione…"
-                    EngineState.BUFFERING -> "Caricamento…"
+                    EngineState.BUFFERING -> engine.notice ?: "Caricamento…"
                     EngineState.ERROR -> engine.errorText ?: "Errore"
                     EngineState.PAUSED -> "In pausa"
                     else -> engine.nowPlaying.ifBlank { "In diretta" }

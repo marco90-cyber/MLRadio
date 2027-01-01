@@ -59,6 +59,7 @@ class StationStore(context: Context, name: String) {
 class StationDirectory(
     private val favorites: StationStore,
     private val custom: StationStore,
+    private val recent: StationStore,
 ) {
     private val map = LinkedHashMap<String, Station>()
 
@@ -73,6 +74,7 @@ class StationDirectory(
         favorites.items.firstOrNull { it.uuid == id }
             ?: custom.items.firstOrNull { it.uuid == id }
             ?: map[id]
+            ?: recent.items.firstOrNull { it.uuid == id }
 }
 
 data class HistoryEntry(

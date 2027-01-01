@@ -109,6 +109,13 @@ class PlayerEngine(
     var queue by mutableStateOf<List<Station>>(emptyList())
         private set
 
+    /** Elenco di Android Auto da cui viene [queue] (vuoto = elenco del telefono): vedi [StationItems.mediaId]. */
+    private var queueList = ""
+
+    /** True quando il flusso attuale ha già suonato: se cade si insiste (vedi [StreamRetry]). */
+    @Volatile
+    private var established = false
+
     /** True se l'ultima pausa è dovuta a cuffie/Bluetooth scollegati: serve per riprendere alla riconnessione. */
     @Volatile
     var pausedByNoisy = false
@@ -166,6 +173,7 @@ class PlayerEngine(
             .setConnectTimeoutMs(15_000)
             .setReadTimeoutMs(20_000)
         val mediaSources = DefaultMediaSourceFactory(DefaultDataSource.Factory(app, http))
+            .setLoadErrorHandlingPolicy(StreamRetry { established })
 
         loadControl.mode = BufferMode.of(settings.bufferMode)
         player = ExoPlayer.Builder(app, factory)
@@ -216,6 +224,7 @@ class PlayerEngine(
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_READY && !resolving) {
                     connectedOnce = true
+                    established = true
                     if (connectedAt == 0L) connectedAt = SystemClock.elapsedRealtime()
                     notice = null
                     networkErrorAt = 0L
@@ -224,7 +233,16 @@ class PlayerEngine(
                 // una diretta non finisce: se il flusso si chiude è il server che ha staccato, ci si ricollega
                 if (playbackState == Player.STATE_ENDED && !resolving && player.playWhenReady && player.isCurrentMediaItemLive) {
                     AppLog.w("Audio", "Il server ha chiuso il flusso")
-                    currentStation?.let { recover(it, network = true, "La radio ha chiuso il collegamento. Riprova più tardi.") }
+                    val steady = connectedAt > 0L && SystemClock.elapsedRealtime() - connectedAt > STEADY_MS
+                    val url = urls.getOrNull(urlIndex)
+                    currentStation?.let {
+                        // suonava bene: ci si ricollega subito, senza nemmeno fermare il servizio
+                        if (steady && url != null) setItem(it, url, insist = true)
+                        else recover(it, network = true, "La radio ha chiuso il collegamento. Riprova più tardi.")
+                    }
+                }
+                if (playbackState == Player.STATE_BUFFERING && established && !online) {
+                    notice = "Senza rete, riprendo appena torna"
                 }
                 refreshState()
             }
@@ -453,7 +471,7 @@ class PlayerEngine(
     private fun publish() {
         val st = currentStation ?: return
         val item = player.currentMediaItem ?: return
-        if (item.mediaId != st.uuid) return
+        if (StationItems.uuidOf(item.mediaId) != st.uuid) return
         val meta = StationItems.liveMetadata(item.mediaMetadata, st, nowPlaying, songCover)
         if (meta == item.mediaMetadata) return
         player.replaceMediaItem(player.currentMediaItemIndex, item.buildUpon().setMediaMetadata(meta).build())
@@ -462,16 +480,33 @@ class PlayerEngine(
     // ------------------------------------------------------------------ avvio e ripresa
 
     /** Avvia una radio. [queue] è l'elenco da cui proviene (per precedente/successiva). */
-    fun play(station: Station, queue: List<Station> = listOf(station)) {
+    fun play(station: Station, queue: List<Station> = listOf(station), list: String = "") {
         this.queue = queue
+        queueList = list
         startStation(station)
+    }
+
+    /**
+     * All'avvio l'ultima radio è già nel player, ferma e senza usare la rete: così il tasto play dell'auto,
+     * del volante o delle cuffie la fa partire anche se l'app non è mai stata aperta sul telefono.
+     */
+    private fun prime() {
+        val st = currentStation ?: return
+        if (st.url.isBlank()) return
+        urls = listOf(st.url)
+        urlIndex = 0
+        player.setMediaItem(StationItems.playItem(st, st.url, queueList))
+        needsRestart = true
     }
 
     /** All'apertura dell'app: l'ultima radio ritrova il suo elenco, così precedente/successiva funzionano subito. */
     fun restoreQueue(favorites: List<Station>) {
         val st = currentStation ?: return
         if (queue.isNotEmpty()) return
-        queue = if (favorites.any { it.uuid == st.uuid }) favorites else listOf(st)
+        val fav = favorites.any { it.uuid == st.uuid }
+        queue = if (fav) favorites else listOf(st)
+        queueList = if (fav) StationItems.FAVORITES else ""
+        prime()
     }
 
     /** I preferiti hanno cambiato ordine: se si sta ascoltando da lì, si segue il nuovo. */
@@ -500,6 +535,7 @@ class PlayerEngine(
         }
         networkErrorAt = 0L
         connectedAt = 0L
+        established = false
         pauseStartedAt = 0L
         resetStreamInfo()
         resolving = true
@@ -532,8 +568,10 @@ class PlayerEngine(
         }
     }
 
-    private fun setItem(st: Station, url: String) {
-        player.setMediaItem(StationItems.playItem(st, url))
+    private fun setItem(st: Station, url: String, insist: Boolean = false) {
+        established = insist
+        connectedAt = 0L
+        player.setMediaItem(StationItems.playItem(st, url, queueList))
         player.prepare()
         // dal player con le dissolvenze: dopo una pausa il volume è a zero e va riportato su
         controls.play()
@@ -546,8 +584,12 @@ class PlayerEngine(
         val uri = item?.localConfiguration?.uri?.toString()
         val sameStation = st.uuid == currentStation?.uuid
         val sameUrl = uri != null && uri == urls.getOrNull(urlIndex)
-        if (sameStation && sameUrl) return
-        if (sameStation && uri != null && uri in urls) return
+        if (sameStation && (sameUrl || uri != null && uri in urls)) {
+            // scelta di nuovo in auto mentre era in programma un altro tentativo: basta questa
+            retry?.let { main.removeCallbacks(it) }
+            retry = null
+            return
+        }
         // scelta fatta in auto: annulla quello che l'app stava ancora cercando
         cancelPending()
         needsRestart = false
@@ -559,7 +601,14 @@ class PlayerEngine(
         urlIndex = 0
         errorText = null
         attempts = 0
+        established = false
+        connectedAt = 0L
         resetStreamInfo()
+        // in auto si parte subito con l'indirizzo noto; quello aggiornato arriva dopo e serve di riserva
+        scope.launch {
+            val late = RadioApi.resolveUrl(st)
+            if (currentStation?.uuid == st.uuid && late.isNotBlank() && late !in urls) urls = urls + late
+        }
         if (queue.none { it.uuid == st.uuid }) queue = emptyList()
     }
 
@@ -612,7 +661,9 @@ class PlayerEngine(
         if (!player.playWhenReady) return
         val recentError = errorText != null && networkErrorAt > 0L &&
             SystemClock.elapsedRealtime() - networkErrorAt < RetryPolicy.RESUME_WINDOW_MS
-        if (retry != null || recentError) {
+        // il player aspetta fino a cinque secondi fra un tentativo e l'altro: con la rete di nuovo presente si riparte ora
+        val stalled = established && player.playbackState == Player.STATE_BUFFERING
+        if (retry != null || recentError || stalled) {
             AppLog.i("Audio", "Rete tornata: ricollego ${st.name}")
             attempts = 0
             notice = "Riconnessione…"
@@ -633,7 +684,7 @@ class PlayerEngine(
 
                 override fun onLost(network: android.net.Network) {
                     online = false
-                    if (retry != null) notice = "Senza rete, riprendo appena torna"
+                    if (retry != null || (established && player.playbackState == Player.STATE_BUFFERING)) notice = "Senza rete, riprendo appena torna"
                 }
             }, main)
         } catch (e: Throwable) {
@@ -694,8 +745,9 @@ class PlayerEngine(
     }
 
     /** Elenco scelto da Android Auto: serve per passare alla radio precedente/successiva anche in auto. */
-    fun setQueueFromAuto(list: List<Station>) {
-        queue = list
+    fun setQueueFromAuto(stations: List<Station>, list: String) {
+        queue = stations
+        queueList = list
     }
 
     fun next() = step(+1)
@@ -707,7 +759,7 @@ class PlayerEngine(
         if (q.size < 2) return
         val i = q.indexOfFirst { it.uuid == currentStation?.uuid }
         if (i < 0) return
-        play(q[(i + delta + q.size) % q.size], q)
+        play(q[(i + delta + q.size) % q.size], q, queueList)
     }
 
     // ------------------------------------------------------------------ volume (volume di sistema)
@@ -754,7 +806,7 @@ class PlayerEngine(
     companion object {
         private const val STALE_MS = 20_000L
         /** Attesa massima dell'indirizzo aggiornato prima di partire con quello noto. */
-        private const val RESOLVE_MS = 1_500L
+        private const val RESOLVE_MS = 700L
         private const val MAX_RECENT = 12
 
         /** Ascolto continuo oltre il quale una caduta conta come un problema nuovo. */

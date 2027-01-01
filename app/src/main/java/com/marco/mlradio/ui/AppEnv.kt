@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.marco.mlradio.MLRadioApp
 import com.marco.mlradio.audio.PlayerEngine
+import com.marco.mlradio.audio.StationItems
 import com.marco.mlradio.data.HistoryStore
 import com.marco.mlradio.data.Settings
 import com.marco.mlradio.data.Station
@@ -51,7 +52,8 @@ class AppEnv(val app: MLRadioApp) {
 
     fun play(st: Station, queue: List<Station>) {
         app.directory.remember(queue)
-        engine.play(st, queue)
+        // in auto la scheda Preferiti evidenzia la radio in ascolto anche se è partita dal telefono
+        engine.play(st, queue, if (queue == favorites.items) StationItems.FAVORITES else "")
     }
 
     /** Da «Ascoltate di recente»: se è un preferito la scala di sintonia è quella dei preferiti. */

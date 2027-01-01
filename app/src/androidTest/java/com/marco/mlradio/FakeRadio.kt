@@ -7,12 +7,22 @@ import java.net.Socket
 import java.util.concurrent.CopyOnWriteArrayList
 
 /** Radio finta sul telefono: un MP3 di silenzio in diretta, con i titoli dei brani nel formato ICY delle radio vere. */
-class FakeRadio {
-    private val server = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
+class FakeRadio(fixedPort: Int = 0) {
+    private val server = ServerSocket().apply {
+        reuseAddress = true
+        bind(java.net.InetSocketAddress(InetAddress.getByName("127.0.0.1"), fixedPort), 50)
+    }
     private val clients = CopyOnWriteArrayList<Socket>()
     val port: Int get() = server.localPort
 
     @Volatile var title = ""
+
+    /** Come in galleria: i collegamenti aperti cadono e quelli nuovi non ricevono risposta. */
+    @Volatile var unreachable = false
+        set(value) {
+            field = value
+            if (value) for (c in clients) runCatching { c.setSoLinger(true, 0); c.close() }
+        }
 
     @Volatile var connections = 0
         private set
@@ -22,6 +32,10 @@ class FakeRadio {
             try {
                 while (true) {
                     val c = server.accept()
+                    if (unreachable) {
+                        runCatching { c.setSoLinger(true, 0); c.close() }
+                        continue
+                    }
                     clients += c
                     connections++
                     Thread { serve(c) }.apply { isDaemon = true }.start()

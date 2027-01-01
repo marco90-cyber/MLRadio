@@ -44,6 +44,8 @@ data class SearchFilter(
     val tag: String = "",
     /** votes (più votate), clickcount (più ascoltate), name (A-Z) */
     val order: String = "votes",
+    /** Solo radio raggiungibili all'ultimo controllo. */
+    val onlyOnline: Boolean = false,
 )
 
 fun flagEmoji(code: String): String {
@@ -89,6 +91,15 @@ object RadioApi {
         }
     }
 
+    /** Copie salvate sul telefono: si usano solo dove si chiede un'età massima (Android Auto). */
+    @Volatile
+    var cache: DiskCache? = null
+
+    private fun get(path: String, maxAgeMs: Long): String {
+        val c = cache
+        return if (maxAgeMs <= 0 || c == null) get(path) else c.get(path, maxAgeMs) { get(path) }
+    }
+
     private fun get(path: String): String {
         var last: Exception? = null
         for (k in servers.indices) {
@@ -117,8 +128,8 @@ object RadioApi {
     private fun shorten(path: String) = if (path.length > 160) path.take(160) + "…" else path
 
     /** Elenco dei paesi con il numero di radio. Il paese del telefono è in cima, poi ordine alfabetico. */
-    suspend fun countries(): List<Country> = withContext(Dispatchers.IO) {
-        parseCountries(get("/json/countries"), Locale.getDefault().country)
+    suspend fun countries(maxAgeMs: Long = 0): List<Country> = withContext(Dispatchers.IO) {
+        parseCountries(get("/json/countries", maxAgeMs), Locale.getDefault().country)
     }
 
     /**
@@ -163,7 +174,7 @@ object RadioApi {
     }
 
     /** Regioni/stati di un paese (tutti i nomi inglesi con cui il server lo conosce). Vuoto se non disponibili. */
-    suspend fun states(country: Country): List<RegionInfo> = withContext(Dispatchers.IO) {
+    suspend fun states(country: Country, maxAgeMs: Long = 0): List<RegionInfo> = withContext(Dispatchers.IO) {
         val wanted = country.names.map { it.lowercase(Locale.ROOT) }.toSet()
         val raw = ArrayList<Pair<String, Int>>()
         var result = emptyList<RegionInfo>()
@@ -174,7 +185,7 @@ object RadioApi {
             for (path in listOf("/json/states/$c/", "/json/states/$c")) {
                 val before = raw.size
                 val text = try {
-                    get(path)
+                    get(path, maxAgeMs)
                 } catch (_: Exception) {
                     continue
                 }
@@ -197,8 +208,8 @@ object RadioApi {
     }
 
     /** Regioni ricavate dalle radio più votate del paese, se il server non ne dà l'elenco. */
-    suspend fun statesFromStations(country: Country): List<RegionInfo> {
-        val list = search(SearchFilter(countryCode = country.code, order = "votes"), 0, 500)
+    suspend fun statesFromStations(country: Country, maxAgeMs: Long = 0): List<RegionInfo> {
+        val list = search(SearchFilter(countryCode = country.code, order = "votes"), 0, 500, maxAgeMs)
         val counts = list.filter { it.state.isNotBlank() }.groupingBy { it.state }.eachCount().toList()
         return Regions.merge(counts, country.code, country.name).also {
             AppLog.i("Esplora", "Regioni di ${country.code} ricavate da ${list.size} radio: ${it.size}")
@@ -206,12 +217,14 @@ object RadioApi {
     }
 
     /** Radio di una regione: una ricerca per ogni scrittura originale, poi unione senza doppioni. */
-    suspend fun searchRegion(f: SearchFilter, region: RegionInfo, limitEach: Int = 300): List<Station> = coroutineScope {
+    suspend fun searchRegion(
+        f: SearchFilter, region: RegionInfo, limitEach: Int = 300, maxAgeMs: Long = 0,
+    ): List<Station> = coroutineScope {
         val variants = region.variants.take(25)
         val pages = variants.map { v ->
             async {
                 try {
-                    search(f.copy(state = v, stateExact = true), 0, limitEach)
+                    search(f.copy(state = v, stateExact = true), 0, limitEach, maxAgeMs)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
@@ -240,8 +253,8 @@ object RadioApi {
             if (f.stateExact) p += "state_exact" to "true"
         }
         if (f.tag.isNotBlank()) p += "tag" to f.tag
-        // Si mostrano anche le radio non raggiungibili (finiranno in fondo all'elenco)
-        p += "hidebroken" to "false"
+        // Nell'app si mostrano anche le radio non raggiungibili (finiranno in fondo all'elenco), in auto no
+        p += "hidebroken" to f.onlyOnline.toString()
         p += "order" to f.order
         p += "reverse" to (if (f.order == "name") "false" else "true")
         p += "limit" to limit.toString()
@@ -249,8 +262,8 @@ object RadioApi {
         return p.joinToString("&") { enc(it.first) + "=" + enc(it.second) }
     }
 
-    suspend fun search(filter: SearchFilter, offset: Int, limit: Int): List<Station> = withContext(Dispatchers.IO) {
-        StationParser.parseList(get("/json/stations/search?" + query(filter, offset, limit)))
+    suspend fun search(filter: SearchFilter, offset: Int, limit: Int, maxAgeMs: Long = 0): List<Station> = withContext(Dispatchers.IO) {
+        StationParser.parseList(get("/json/stations/search?" + query(filter, offset, limit), maxAgeMs))
     }
 
     /** Dati aggiornati di più radio (preferiti) in base all'identificativo univoco. */

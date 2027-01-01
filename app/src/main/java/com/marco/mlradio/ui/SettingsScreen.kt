@@ -160,7 +160,7 @@ fun SettingsScreen(env: AppEnv) {
                         "1. Apri Impostazioni di Android Auto sul telefono.\n" +
                         "2. Tocca più volte «Versione» per attivare le opzioni sviluppatore.\n" +
                         "3. Menu ⋮ → Impostazioni sviluppatore → attiva «Origini sconosciute».\n" +
-                        "4. Ricollega l'auto: MLRadio compare tra le app multimediali con Preferiti e Le mie radio.",
+                        "4. Ricollega l'auto: MLRadio compare tra le app multimediali con Preferiti, Recenti, le radio del tuo paese ed Esplora.",
                     style = MaterialTheme.typography.bodyMedium
                 )
             },

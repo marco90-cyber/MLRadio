@@ -112,7 +112,7 @@ import kotlin.math.roundToInt
 private fun statusText(e: PlayerEngine): String = when (e.state) {
     EngineState.IDLE -> "Pronta"
     EngineState.CONNECTING -> e.notice ?: "Connessione…"
-    EngineState.BUFFERING -> "Caricamento…"
+    EngineState.BUFFERING -> e.notice ?: "Caricamento…"
     EngineState.PLAYING -> "In onda"
     EngineState.PAUSED -> "In pausa"
     EngineState.ERROR -> "Errore"
@@ -294,7 +294,7 @@ private fun Tuner(env: AppEnv, st: Station, stations: List<Station>) {
         if (!byUser || onDial || pager.isScrollInProgress) return
         byUser = false
         val chosen = stations.getOrNull(pager.currentPage) ?: return
-        if (chosen.uuid != engine.currentStation?.uuid) engine.play(chosen, stations)
+        if (chosen.uuid != engine.currentStation?.uuid) env.play(chosen, stations)
     }
     LaunchedEffect(pager) {
         snapshotFlow { pager.isScrollInProgress }.collect { moving -> if (!moving) commit() }
@@ -332,7 +332,7 @@ private fun Tuner(env: AppEnv, st: Station, stations: List<Station>) {
                     .clip(logoShape(art))
                     .combinedClickable(
                         // toccando un logo ai lati si passa a quella radio
-                        onClick = { if (s.uuid != st.uuid) engine.play(s, stations) },
+                        onClick = { if (s.uuid != st.uuid) env.play(s, stations) },
                         onClickLabel = "Ascolta",
                         onLongClick = { env.feedback.tapScreen(); env.logoFor = s },
                         onLongClickLabel = "Cambia logo",
