@@ -79,6 +79,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
@@ -192,12 +193,24 @@ private fun PlayerBody(env: AppEnv, st: Station?) {
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
       // logo, frontale e informazioni scorrono; i comandi restano fermi in basso, sempre a portata di dito
+      val scroll = rememberScrollState()
       Column(
         Modifier
             .weight(1f)
             .fillMaxWidth()
             .nestedScroll(sheet)
-            .verticalScroll(rememberScrollState()),
+            .drawWithContent {
+                drawContent()
+                // sfumatura sopra i comandi: fa capire che sotto c'è altro
+                if (scroll.canScrollForward) {
+                    val h = 36.dp.toPx()
+                    drawRect(
+                        Brush.verticalGradient(listOf(ground.copy(alpha = 0f), ground), startY = size.height - h, endY = size.height),
+                        topLeft = Offset(0f, size.height - h)
+                    )
+                }
+            }
+            .verticalScroll(scroll),
         horizontalAlignment = Alignment.CenterHorizontally
       ) {
         val stations = remember(engine.queue, st?.uuid) {
@@ -434,10 +447,12 @@ private fun Display(env: AppEnv, st: Station) {
                     .padding(horizontal = 18.dp, vertical = 4.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Text(
+                if (error) {
+                    Text(title, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center, maxLines = 3)
+                } else Text(
                     title, style = MaterialTheme.typography.titleLarge,
-                    fontWeight = if (raw.isNotBlank() && !error) FontWeight.SemiBold else FontWeight.Normal,
-                    color = if (raw.isNotBlank() || error) cs.onSurface else cs.onSurfaceVariant,
+                    fontWeight = if (raw.isNotBlank()) FontWeight.SemiBold else FontWeight.Normal,
+                    color = if (raw.isNotBlank()) cs.onSurface else cs.onSurfaceVariant,
                     maxLines = 1, softWrap = false, modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
                 )
                 // riga sempre presente: il pannello non cambia altezza quando arriva il titolo

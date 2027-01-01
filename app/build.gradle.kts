@@ -72,9 +72,10 @@ android {
 
     testOptions {
         unitTests.isIncludeAndroidResources = true
-        // le schermate si disegnano solo a richiesta (-Pschermate): servono i file di Robolectric
+        // schermate e prove dei gesti solo a richiesta (-Pschermate): usano un Android simulato (Robolectric)
         unitTests.all {
-            if (project.hasProperty("schermate")) it.include("**/ScreenshotTest*") else it.exclude("**/ScreenshotTest*")
+            val onDevice = listOf("**/ScreenshotTest*", "**/GesturesTest*")
+            if (project.hasProperty("schermate")) it.include(onDevice) else it.exclude(onDevice)
         }
     }
 

@@ -19,7 +19,7 @@ Requisiti: Android 13 (API 33) o successivo.
 
 L'APK viene compilato da GitHub Actions a ogni push e pubblicato nelle [Releases](../../releases). Le novità della versione si scrivono in `NOVITA.md`.
 
-Nel messaggio del commit, `[bozza]` compila senza pubblicare e `[schermate]` disegna le schermate dell'app (`ScreenshotTest`).
+Nel messaggio del commit, `[bozza]` compila senza pubblicare e `[schermate]` prova i gesti (`GesturesTest`) e disegna le schermate dell'app (`ScreenshotTest`).
 
 Aggiornamento obbligatorio: in `update.json` si scrive in `minVersion` il numero della versione minima (0 = nessun obbligo) e in `message` il motivo.
 

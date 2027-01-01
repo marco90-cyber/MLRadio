@@ -10,7 +10,7 @@ permissions:
 
 # Parole speciali nel messaggio del commit:
 #   [bozza]      compila e prova, ma non pubblica la release
-#   [schermate]  disegna le schermate dell'app e le mette nel registro (lavoro «schermate»)
+#   [schermate]  prova i gesti, disegna le schermate dell'app e le mette nel registro (lavoro «schermate»)
 jobs:
   build:
     runs-on: ubuntu-latest
