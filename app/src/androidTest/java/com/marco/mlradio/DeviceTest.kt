@@ -43,6 +43,10 @@ class DeviceTest {
         Station(uuid = "custom-$i", name = n, url = "http://127.0.0.1:${radio.port}/$i", custom = true)
     }
 
+    private companion object {
+        var errors = 1
+    }
+
     private fun <T> ui(block: () -> T): T {
         var out: Result<T>? = null
         inst.runOnMainSync { out = runCatching(block) }
@@ -62,7 +66,11 @@ class DeviceTest {
 
     private fun find(what: BySelector, ms: Long = 10_000): UiObject2 {
         val o = device.wait(Until.findObject(what), ms)
-        if (o == null) shot("errore")
+        if (o == null) {
+            shot("errore-${errors++}")
+            device.dumpWindowHierarchy(File(report, "errore.xml"))
+            note("mancava $what; testi: " + Regex("text=\"([^\"]+)\"").findAll(File(report, "errore.xml").readText()).map { it.groupValues[1] }.joinToString(" | "))
+        }
         assertNotNull("sullo schermo manca $what", o)
         return o
     }
@@ -71,7 +79,7 @@ class DeviceTest {
         val end = System.currentTimeMillis() + ms
         while (!ui(done)) {
             if (System.currentTimeMillis() > end) {
-                shot("errore")
+                shot("errore-${errors++}")
                 val e = app.engine
                 throw AssertionError(
                     "$what: stato ${ui { e.state }}, brano «${ui { e.nowPlaying }}», errore ${ui { e.errorText }}, " +
@@ -110,6 +118,7 @@ class DeviceTest {
         waitFor("la radio non parte") { app.engine.state == EngineState.PLAYING }
         waitFor("il titolo non arriva") { app.engine.nowPlaying == radio.title }
         assertEquals(44100, ui { app.engine.sampleRate })
+        assertEquals("MP3", ui { app.engine.codecLabel })
         assertTrue("motore audio nativo non caricato", NativeDsp.available)
         assertTrue("l'equalizzatore non riceve audio", ui { app.engine.eqProcessor.info.sampleRate } == 44100)
 

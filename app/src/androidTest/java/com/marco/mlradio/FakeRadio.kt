@@ -4,13 +4,9 @@ import java.io.OutputStream
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import java.util.concurrent.CopyOnWriteArrayList
-import kotlin.math.PI
-import kotlin.math.sin
 
-/** Radio finta sul telefono: un tono leggero in diretta, con i titoli dei brani nel formato ICY delle radio vere. */
+/** Radio finta sul telefono: un MP3 di silenzio in diretta, con i titoli dei brani nel formato ICY delle radio vere. */
 class FakeRadio {
     private val server = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
     private val clients = CopyOnWriteArrayList<Socket>()
@@ -41,25 +37,18 @@ class FakeRadio {
             while (!r.readLine().isNullOrEmpty()) Unit
             val o = c.getOutputStream()
             o.write(
-                ("HTTP/1.0 200 OK\r\nContent-Type: audio/wav\r\nicy-name: Prova\r\nicy-br: 1411\r\n" +
+                ("HTTP/1.0 200 OK\r\nContent-Type: audio/mpeg\r\nicy-name: Prova\r\nicy-br: 128\r\n" +
                     "icy-metaint: $META\r\n\r\n").toByteArray()
             )
             val out = Icy(o)
-            out.write(header())
             // sei secondi subito, come fanno le radio, poi in tempo reale
-            val chunk = ByteArray(RATE * 4 / 5)
-            var n = 0L
             val t0 = System.currentTimeMillis()
+            var n = 0L
             while (true) {
-                val b = ByteBuffer.wrap(chunk).order(ByteOrder.LITTLE_ENDIAN)
-                while (b.hasRemaining()) {
-                    val v = (sin(2 * PI * 330 * n / RATE) * 1500).toInt().toShort()
-                    b.putShort(v).putShort(v)
-                    n++
-                }
-                out.write(chunk)
-                val ahead = n * 1000 / RATE - (System.currentTimeMillis() - t0) - 6000
-                if (ahead > 0) Thread.sleep(ahead)
+                out.write(FRAME)
+                n++
+                val ahead = n * 1152 * 1000 / 44100 - (System.currentTimeMillis() - t0) - 6000
+                if (ahead > 50) Thread.sleep(ahead)
             }
         } catch (_: Exception) {
         } finally {
@@ -67,11 +56,6 @@ class FakeRadio {
             runCatching { c.close() }
         }
     }
-
-    private fun header(): ByteArray = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN)
-        .put("RIFF".toByteArray()).putInt(-1).put("WAVEfmt ".toByteArray()).putInt(16)
-        .putShort(1).putShort(2).putInt(RATE).putInt(RATE * 4).putShort(4).putShort(16)
-        .put("data".toByteArray()).putInt(-1).array()
 
     /** Inserisce il blocco del titolo ogni [META] byte di audio. */
     private inner class Icy(private val out: OutputStream) {
@@ -113,7 +97,13 @@ class FakeRadio {
     }
 
     private companion object {
-        const val RATE = 44100
         const val META = 16000
+
+        /** Un fotogramma MP3 di silenzio: 128 kbps, 44,1 kHz, stereo. */
+        val FRAME = ByteArray(417).apply {
+            this[0] = 0xFF.toByte()
+            this[1] = 0xFB.toByte()
+            this[2] = 0x90.toByte()
+        }
     }
 }
