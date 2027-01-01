@@ -36,6 +36,12 @@ Aggiornamento obbligatorio: in `update.json` si scrive in `minVersion` il numero
 
 Serve abilitare «Origini sconosciute» nelle impostazioni sviluppatore di Android Auto (l'app non è su Play Store).
 
+- **Preferiti**, **Recenti**, il paese del telefono (per esempio **Italia**, con le più ascoltate, l'elenco A-Z, le regioni e i generi) ed **Esplora** con tutti gli altri paesi.
+- Ricerca con la tastiera dell'auto e a voce; play sull'ultima radio anche ad app chiusa.
+- Loghi preparati dall'app (`LogoProvider`), elenchi tenuti sul telefono (`DiskCache`) per consumare meno dati.
+
+Il catalogo è in `AutoLibrary`. A ogni compilazione `tools/prova_su_android.sh` lo prova su un emulatore con un'automobile finta, che è un'altra app (`CarActivity`).
+
 ## Licenza
 
 GPL-3.0-or-later. Vedi `LICENSE` e `NOTICE`.

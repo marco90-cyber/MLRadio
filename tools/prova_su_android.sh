@@ -46,6 +46,7 @@ auto pausa; sleep 15; auto play; verifica "pausa lunga e di nuovo play"
 kill $RADIO
 adb shell am force-stop $P.test; adb shell am force-stop $P
 auto id "mlradio_favorites#custom-fissa"
+for _ in $(seq 20); do [ -n "$(stato)" ] && break; sleep 0.5; done # l'app si sta aprendo
 visti=""; for _ in $(seq 7); do sleep 2; visti="$visti $(stato | grep -oE "[A-Z]+$")/$(in_primo_piano && echo sì || echo no)"; done
 if echo "$visti" | grep -qE "NONE|ERROR|STOPPED|/no"; then bad=1; esito "radio spenta: NON RIUSCITO, stati visti:$visti"; else esito "radio spenta: l'auto vede$visti"; fi
 python3 tools/radio_finta.py 18555 &
