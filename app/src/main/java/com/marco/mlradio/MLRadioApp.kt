@@ -26,6 +26,9 @@ class MLRadioApp : Application() {
         private set
     lateinit var custom: StationStore
         private set
+    /** Ultime radio ascoltate, la più recente per prima. */
+    lateinit var recent: StationStore
+        private set
     lateinit var history: HistoryStore
         private set
     lateinit var directory: StationDirectory
@@ -47,10 +50,12 @@ class MLRadioApp : Application() {
         com.marco.mlradio.data.Logos.init(this, appScope)
         favorites = StationStore(this, "favorites")
         custom = StationStore(this, "custom")
+        recent = StationStore(this, "recent")
         history = HistoryStore(this, appScope)
         directory = StationDirectory(favorites, custom)
         haptics = Haptics(this, settings)
-        engine = PlayerEngine(this, settings, history, appScope)
+        engine = PlayerEngine(this, settings, history, recent, appScope)
+        engine.restoreQueue(favorites.items)
         engine.connectService()
         ConnectionResume.register(this, engine, settings)
 

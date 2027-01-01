@@ -47,6 +47,12 @@ class StationStore(context: Context, name: String) {
     }
 
     fun replaceAll(list: List<Station>) = save(list)
+
+    /** Mette la radio in cima (ultime ascoltate), tenendo al massimo [max] voci. */
+    fun pushFirst(st: Station, max: Int) {
+        if (items.firstOrNull() == st) return
+        save((listOf(st) + items.filter { it.uuid != st.uuid }).take(max))
+    }
 }
 
 /** Memoria delle radio viste di recente: serve ad Android Auto e al servizio per ritrovare una radio dal suo id. */
@@ -75,6 +81,8 @@ data class HistoryEntry(
     val stationName: String,
     val stationUuid: String,
     val favicon: String,
+    /** Copertina del brano, se è stata trovata. */
+    val cover: String = "",
 )
 
 /** Cronologia dei brani ascoltati (titolo, radio, data e ora). I più recenti per primi. */
@@ -97,6 +105,7 @@ class HistoryStore(context: Context, private val scope: CoroutineScope) {
                     stationName = o.optString("station"),
                     stationUuid = o.optString("uuid"),
                     favicon = o.optString("icon"),
+                    cover = o.optString("cover"),
                 )
             }.filter { it.title.isNotBlank() }
         }
@@ -112,6 +121,14 @@ class HistoryStore(context: Context, private val scope: CoroutineScope) {
         save()
     }
 
+    /** Aggiunge la copertina all'ultimo passaggio di un brano. */
+    fun setCover(title: String, stationUuid: String, url: String) {
+        val i = items.take(20).indexOfFirst { it.title == title && it.stationUuid == stationUuid }
+        if (i < 0 || items[i].cover == url) return
+        items = items.toMutableList().also { it[i] = it[i].copy(cover = url) }
+        save()
+    }
+
     fun remove(e: HistoryEntry) {
         items = items.filter { !(it.ts == e.ts && it.title == e.title && it.stationUuid == e.stationUuid) }
         save()
@@ -123,19 +140,27 @@ class HistoryStore(context: Context, private val scope: CoroutineScope) {
     }
 
     private fun save() {
-        val snapshot = items
         scope.launch(Dispatchers.IO) {
-            try {
-                val a = JSONArray()
-                for (e in snapshot) {
-                    a.put(
-                        JSONObject()
-                            .put("ts", e.ts).put("title", e.title).put("station", e.stationName)
-                            .put("uuid", e.stationUuid).put("icon", e.favicon)
-                    )
+            synchronized(lock) {
+                try {
+                    // si scrive sempre lo stato più recente: due salvataggi vicini non possono invertirsi
+                    val a = JSONArray()
+                    for (e in items) {
+                        a.put(
+                            JSONObject()
+                                .put("ts", e.ts).put("title", e.title).put("station", e.stationName)
+                                .put("uuid", e.stationUuid).put("icon", e.favicon).put("cover", e.cover)
+                        )
+                    }
+                    // prima un file di appoggio: se il telefono si spegne a metà la cronologia non va persa
+                    val tmp = File(file.parentFile, file.name + ".tmp")
+                    tmp.writeText(a.toString())
+                    if (!tmp.renameTo(file)) {
+                        file.writeText(a.toString())
+                        tmp.delete()
+                    }
+                } catch (_: Exception) {
                 }
-                synchronized(lock) { file.writeText(a.toString()) }
-            } catch (_: Exception) {
             }
         }
     }

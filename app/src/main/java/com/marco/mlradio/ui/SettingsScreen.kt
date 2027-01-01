@@ -49,6 +49,13 @@ import com.marco.mltheme.THEME_MODES
 import com.marco.mltheme.ThemePreview
 import com.marco.mltheme.availableAccents
 
+/** Scelte del buffer, nell'ordine di BufferMode. */
+private val BUFFER_MODES = listOf(
+    "0" to "Avvio rapido: parte subito, meno margine",
+    "1" to "Bilanciato",
+    "2" to "Stabile: parte dopo qualche secondo, regge meglio i vuoti di rete",
+)
+
 @Composable
 fun SettingsScreen(env: AppEnv) {
     val s = env.settings
@@ -69,6 +76,19 @@ fun SettingsScreen(env: AppEnv) {
             MLChoiceRow("Stile degli interruttori", SWITCH_STYLES, ml.switchStyle, preview = { SwitchStylePreview(it) }) {
                 ml.switchStyle = it
             }
+            MLSwitchRow(
+                "Player con i colori del logo",
+                "Sfondo, lancetta e comandi prendono il colore della radio che ascolti",
+                s.logoColors,
+            ) { s.logoColors = it }
+        }
+        MLGroup("Ascolto") {
+            MLChoiceRow("Buffer", BUFFER_MODES, s.bufferMode.toString()) { env.engine.setBufferMode(it.toInt()) }
+            MLSwitchRow(
+                "Copertina del brano in onda",
+                "Cercata online con il titolo trasmesso dalla radio; se non c'è resta il logo",
+                s.songCovers,
+            ) { s.songCovers = it; env.engine.applySongCovers() }
         }
         MLGroup("Audio") {
             MLNavRow("Equalizzatore", "Bande, preamplificatore, bassi e acuti, limitatore, preimpostazioni") { env.showEq = true }
@@ -110,7 +130,10 @@ fun SettingsScreen(env: AppEnv) {
             }
         }
         MLGroup("Informazioni") {
-            MLNavRow("Cerca aggiornamenti", "Versione installata ${com.marco.mlradio.BuildConfig.VERSION_NAME}") {
+            MLNavRow(
+                "Cerca aggiornamenti",
+                "Versione installata ${com.marco.mlradio.BuildConfig.VERSION_NAME} · " + com.marco.mlradio.AppUpdateStatus.text,
+            ) {
                 com.marco.mlradio.AppUpdate.open(ctx)
             }
             MLNavRow("Informazioni", "Versione, crediti, licenze") { env.showAbout = true }

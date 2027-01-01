@@ -2,8 +2,6 @@
 
 package com.marco.mlradio.ui
 
-import android.net.Uri
-import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,9 +32,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.marco.mlradio.data.HistoryEntry
@@ -129,7 +125,6 @@ fun HistoryScreen(env: AppEnv) {
 @Composable
 private fun HistoryItem(env: AppEnv, e: HistoryEntry) {
     val ctx = LocalContext.current
-    val clipboard = LocalClipboardManager.current
     var menu by remember { mutableStateOf(false) }
     val time = Instant.ofEpochMilli(e.ts).atZone(ZoneId.systemDefault()).format(TimeFormat)
     Box {
@@ -137,7 +132,13 @@ private fun HistoryItem(env: AppEnv, e: HistoryEntry) {
             colors = ListItemDefaults.colors(containerColor = Color.Transparent),
             modifier = Modifier.clickable { menu = true },
             leadingContent = {
-                StationLogo(com.marco.mlradio.data.Station(uuid = e.stationUuid.ifBlank { "h-" + e.stationName }, name = e.stationName.ifBlank { e.title }, url = "", favicon = e.favicon), 48.dp)
+                val from = remember(e) {
+                    com.marco.mlradio.data.Station(
+                        uuid = e.stationUuid.ifBlank { "h-" + e.stationName },
+                        name = e.stationName.ifBlank { e.title }, url = "", favicon = e.favicon,
+                    )
+                }
+                NowThumb(from, e.cover, 48.dp)
             },
             headlineContent = { Text(e.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
             supportingContent = {
@@ -155,14 +156,14 @@ private fun HistoryItem(env: AppEnv, e: HistoryEntry) {
                 text = { Text("Cerca su Spotify") },
                 onClick = {
                     menu = false
-                    openUrl(ctx, "https://open.spotify.com/search/" + Uri.encode(e.title))
+                    openUrl(ctx, spotifySearch(e.title))
                 }
             )
             DropdownMenuItem(
                 text = { Text("Cerca su YouTube") },
                 onClick = {
                     menu = false
-                    openUrl(ctx, "https://www.youtube.com/results?search_query=" + Uri.encode(e.title))
+                    openUrl(ctx, youtubeSearch(e.title))
                 }
             )
             DropdownMenuItem(
@@ -170,8 +171,7 @@ private fun HistoryItem(env: AppEnv, e: HistoryEntry) {
                 leadingIcon = { Icon(Icons.Filled.ContentCopy, null) },
                 onClick = {
                     menu = false
-                    clipboard.setText(AnnotatedString(e.title))
-                    Toast.makeText(ctx, "Titolo copiato", Toast.LENGTH_SHORT).show()
+                    copyText(ctx, e.title)
                 }
             )
             DropdownMenuItem(

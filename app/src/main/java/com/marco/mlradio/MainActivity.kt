@@ -27,6 +27,8 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         askPermissionsOnce()
+        // se c'è una versione nuova si apre la finestra (AppUpdateHost); senza internet l'app entra comunque
+        if (savedInstanceState == null) AppUpdate.checkOnStart(application)
         val env = (application as MLRadioApp).env
         setContent {
             MLRadioTheme(env.settings) {

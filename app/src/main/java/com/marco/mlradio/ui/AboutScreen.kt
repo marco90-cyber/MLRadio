@@ -2,7 +2,6 @@
 
 package com.marco.mlradio.ui
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
@@ -36,7 +35,6 @@ import com.marco.mlradio.BuildConfig
 @Composable
 fun AboutScreen(env: AppEnv) {
     val ctx = LocalContext.current
-    BackHandler { env.showAbout = false }
     val transparent = ListItemDefaults.colors(containerColor = Color.Transparent)
     Column(
         Modifier
@@ -87,6 +85,9 @@ fun AboutScreen(env: AppEnv) {
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
             )
 
+            Link(ctx, "Deezer e iTunes", "https://www.deezer.com", transparent,
+                "Copertine dei brani in onda.")
+
             SectionTitle("Licenze")
             LicenseRow("MLRadio", "GNU GPL v3 o successiva")
             LicenseRow("libsoxr (ricampionamento)", "GNU LGPL v2.1 o successiva")
@@ -101,8 +102,10 @@ fun AboutScreen(env: AppEnv) {
             SectionTitle("Privacy")
             Text(
                 "MLRadio non ha account, pubblicità né statistiche. Preferiti, cronologia e impostazioni restano sul telefono. " +
-                    "L'app contatta solo Radio Browser e i server delle radio che ascolti; i server delle radio possono vedere " +
-                    "il tuo indirizzo IP come in qualsiasi altro ascolto in streaming.",
+                    "L'app contatta Radio Browser, i server e i siti delle radio (per i loghi) e GitHub per gli aggiornamenti. " +
+                    "Per la copertina del brano in onda manda artista e titolo a Deezer e iTunes: si disattiva in " +
+                    "Impostazioni → Ascolto. I server delle radio possono vedere il tuo indirizzo IP come in qualsiasi " +
+                    "altro ascolto in streaming.",
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
             )

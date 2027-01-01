@@ -34,12 +34,18 @@ import com.marco.mlradio.data.HistoryEntry
 import com.marco.mlradio.data.HistoryStore
 import com.marco.mlradio.data.RadioApi
 import com.marco.mlradio.data.Settings
+import com.marco.mlradio.data.SongCovers
 import com.marco.mlradio.data.Station
+import com.marco.mlradio.data.StationStore
 import com.marco.mlradio.util.AppLog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 enum class EngineState { IDLE, CONNECTING, BUFFERING, PLAYING, PAUSED, ERROR }
 
@@ -51,6 +57,7 @@ class PlayerEngine(
     private val app: Application,
     private val settings: Settings,
     private val history: HistoryStore,
+    private val recent: StationStore,
     private val scope: CoroutineScope,
 ) {
     val eqProcessor = EqAudioProcessor()
@@ -71,6 +78,10 @@ class PlayerEngine(
     var nowPlaying by mutableStateOf("")
         private set
 
+    /** Copertina del brano in onda (indirizzo); vuota se non c'è o non si è trovata. */
+    var songCover by mutableStateOf("")
+        private set
+
     /** Dati reali del flusso aperto. 0 / vuoto = non noto. */
     var codecLabel by mutableStateOf("")
         private set
@@ -81,6 +92,10 @@ class PlayerEngine(
     var channels by mutableIntStateOf(0)
         private set
     var errorText by mutableStateOf<String?>(null)
+        private set
+
+    /** Cosa sta aspettando il motore durante una riconnessione (null = primo collegamento). */
+    var notice by mutableStateOf<String?>(null)
         private set
 
     var volume by mutableIntStateOf(0)
@@ -103,6 +118,17 @@ class PlayerEngine(
         get() = state == EngineState.PLAYING || state == EngineState.BUFFERING || state == EngineState.CONNECTING
 
     private var resolving = false
+
+    /** Nuovo tentativo in programma dopo un errore. */
+    private var retry: Runnable? = null
+
+    /** La radio scelta non è ancora nel player: al prossimo play va avviata da capo. */
+    var needsRestart = false
+        private set
+    private var online = true
+    private var networkErrorAt = 0L
+    private var coverJob: Job? = null
+    private val loadControl = RadioLoadControl()
     private var connectedOnce = false
     private var resolveJob: Job? = null
     private var urls: List<String> = emptyList()
@@ -134,7 +160,9 @@ class PlayerEngine(
             .setReadTimeoutMs(20_000)
         val mediaSources = DefaultMediaSourceFactory(DefaultDataSource.Factory(app, http))
 
+        loadControl.mode = BufferMode.of(settings.bufferMode)
         player = ExoPlayer.Builder(app, factory)
+            .setLoadControl(loadControl)
             .setMediaSourceFactory(mediaSources)
             .setAudioAttributes(
                 AudioAttributes.Builder()
@@ -178,9 +206,12 @@ class PlayerEngine(
 
         player.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
-                if (playbackState == Player.STATE_READY) {
+                if (playbackState == Player.STATE_READY && !resolving) {
                     connectedOnce = true
                     attempts = 0
+                    notice = null
+                    networkErrorAt = 0L
+                    currentStation?.let { recent.pushFirst(it, MAX_RECENT) }
                 }
                 refreshState()
             }
@@ -188,6 +219,11 @@ class PlayerEngine(
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 if (!playWhenReady) {
                     pauseStartedAt = SystemClock.elapsedRealtime()
+                    // in pausa durante un collegamento: niente ripartenze a sorpresa
+                    if (resolving || retry != null) {
+                        cancelPending()
+                        needsRestart = true
+                    }
                     if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY) pausedByNoisy = true
                 } else {
                     pausedByNoisy = false
@@ -211,6 +247,8 @@ class PlayerEngine(
             }
 
             override fun onTracksChanged(tracks: Tracks) {
+                // mentre si cerca la radio nuova suona ancora quella vecchia: i suoi dati non vanno mostrati
+                if (resolving) return
                 for (g in tracks.groups) {
                     if (g.type == C.TRACK_TYPE_AUDIO && g.isSelected && g.length > 0) {
                         val f = g.getTrackFormat(0)
@@ -229,6 +267,7 @@ class PlayerEngine(
             }
 
             override fun onMetadata(metadata: Metadata) {
+                if (resolving) return
                 var title: String? = null
                 var artist: String? = null
                 for (i in 0 until metadata.length()) {
@@ -262,6 +301,7 @@ class PlayerEngine(
                 handleError(error)
             }
         })
+        watchNetwork()
         refreshState()
         AppLog.i("Audio", "Motore radio pronto")
     }
@@ -272,7 +312,7 @@ class PlayerEngine(
         state = when {
             errorText != null -> EngineState.ERROR
             currentStation == null -> EngineState.IDLE
-            resolving -> EngineState.CONNECTING
+            resolving || retry != null -> EngineState.CONNECTING
             else -> when (player.playbackState) {
                 Player.STATE_BUFFERING ->
                     if (player.playWhenReady) (if (connectedOnce) EngineState.BUFFERING else EngineState.CONNECTING)
@@ -287,6 +327,8 @@ class PlayerEngine(
 
     private fun resetStreamInfo() {
         nowPlaying = ""
+        songCover = ""
+        coverJob?.cancel()
         codecLabel = ""
         bitrateKbps = 0
         sampleRate = 0
@@ -317,10 +359,20 @@ class PlayerEngine(
         val t = raw.replace(Regex("\\s+"), " ").trim()
         val st = currentStation
         if (t.isBlank() || t == "-" || (st != null && t.equals(st.name, ignoreCase = true))) {
-            nowPlaying = ""
+            if (nowPlaying.isNotEmpty()) {
+                nowPlaying = ""
+                songCover = ""
+                coverJob?.cancel()
+                publish()
+            }
             return
         }
-        nowPlaying = t
+        if (t != nowPlaying) {
+            nowPlaying = t
+            songCover = ""
+            if (st != null) findCover(st, t)
+        }
+        publish()
         if (t.length >= 3 && t != lastRecorded && st != null) {
             lastRecorded = t
             history.add(
@@ -335,6 +387,45 @@ class PlayerEngine(
         }
     }
 
+    private fun findCover(st: Station, song: String) {
+        coverJob?.cancel()
+        if (!settings.songCovers) return
+        coverJob = scope.launch {
+            delay(300) // alcune radio mandano due titoli di fila al cambio di brano
+            val url = SongCovers.find(song) ?: return@launch
+            if (nowPlaying != song || currentStation?.uuid != st.uuid) return@launch
+            songCover = url
+            history.setCover(song, st.uuid, url)
+            publish()
+        }
+    }
+
+    /** Accende o spegne le copertine: vale subito, anche per il brano in onda. */
+    fun applySongCovers() {
+        val st = currentStation ?: return
+        if (!settings.songCovers) {
+            coverJob?.cancel()
+            songCover = ""
+            publish()
+        } else if (nowPlaying.isNotBlank() && songCover.isBlank()) {
+            findCover(st, nowPlaying)
+        }
+    }
+
+    /**
+     * Brano, radio e copertina nella notifica, sul Bluetooth e in auto. Media3 dà la precedenza ai dati
+     * della voce in riproduzione su quelli mandati dalla radio, quindi il titolo va scritto lì.
+     * Cambiano solo i dati: l'indirizzo è lo stesso e l'audio non si interrompe.
+     */
+    private fun publish() {
+        val st = currentStation ?: return
+        val item = player.currentMediaItem ?: return
+        if (item.mediaId != st.uuid) return
+        val meta = StationItems.liveMetadata(item.mediaMetadata, st, nowPlaying, songCover)
+        if (meta == item.mediaMetadata) return
+        player.replaceMediaItem(player.currentMediaItemIndex, item.buildUpon().setMediaMetadata(meta).build())
+    }
+
     // ------------------------------------------------------------------ avvio e ripresa
 
     /** Avvia una radio. [queue] è l'elenco da cui proviene (per precedente/successiva). */
@@ -343,33 +434,66 @@ class PlayerEngine(
         startStation(station)
     }
 
-    private fun startStation(st: Station) {
+    /** All'apertura dell'app: l'ultima radio ritrova il suo elenco, così precedente/successiva funzionano subito. */
+    fun restoreQueue(favorites: List<Station>) {
+        val st = currentStation ?: return
+        if (queue.isNotEmpty()) return
+        queue = if (favorites.any { it.uuid == st.uuid }) favorites else listOf(st)
+    }
+
+    /** I preferiti hanno cambiato ordine: se si sta ascoltando da lì, si segue il nuovo. */
+    fun reorderQueue(list: List<Station>) {
+        if (queue.size == list.size && queue.mapTo(HashSet()) { it.uuid } == list.mapTo(HashSet()) { it.uuid }) queue = list
+    }
+
+    /** Ferma ricerca dell'indirizzo e nuovi tentativi. */
+    private fun cancelPending() {
         resolveJob?.cancel()
+        resolving = false
+        retry?.let { main.removeCallbacks(it) }
+        retry = null
+    }
+
+    private fun startStation(st: Station, isRetry: Boolean = false) {
+        cancelPending()
         main.removeCallbacksAndMessages(null)
         currentStation = st
         settings.lastStationJson = st.toJson().toString()
         errorText = null
-        attempts = 0
+        needsRestart = false
+        if (!isRetry) {
+            attempts = 0
+            notice = null
+        }
+        networkErrorAt = 0L
         pauseStartedAt = 0L
         resetStreamInfo()
         resolving = true
         refreshState()
-        resolveJob = scope.launch {
-            val url = try {
+        // l'indirizzo aggiornato si chiede sempre, ma non si aspetta un server lento: si parte con quello noto
+        val fresh = scope.async(Dispatchers.IO) {
+            try {
                 RadioApi.resolveUrl(st)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
                 st.url
             }
+        }
+        resolveJob = scope.launch {
+            val url = withTimeoutOrNull(RESOLVE_MS) { fresh.await() }
             resolving = false
-            urls = (listOf(url, st.url) + st.alts).filter { it.isNotBlank() }.distinct()
+            urls = (listOfNotNull(url) + st.url + st.alts).filter { it.isNotBlank() }.distinct()
             urlIndex = 0
             if (urls.isEmpty()) {
                 errorText = "Questa radio non ha un indirizzo valido."
                 refreshState()
-            } else {
-                setItem(st, urls[0])
+                return@launch
+            }
+            setItem(st, urls[0])
+            if (url == null) {
+                val late = fresh.await()
+                if (currentStation?.uuid == st.uuid && late.isNotBlank() && late !in urls) urls = urls + late
             }
         }
     }
@@ -389,6 +513,11 @@ class PlayerEngine(
         val sameUrl = uri != null && uri == urls.getOrNull(urlIndex)
         if (sameStation && sameUrl) return
         if (sameStation && uri != null && uri in urls) return
+        // scelta fatta in auto: annulla quello che l'app stava ancora cercando
+        cancelPending()
+        needsRestart = false
+        notice = null
+        networkErrorAt = 0L
         currentStation = st
         settings.lastStationJson = st.toJson().toString()
         urls = (listOfNotNull(uri) + st.alts).distinct()
@@ -401,6 +530,12 @@ class PlayerEngine(
 
     private fun handleError(error: PlaybackException) {
         val st = currentStation ?: return
+        // flusso caduto mentre era in pausa: si riparte solo quando si preme play
+        if (!player.playWhenReady) {
+            needsRestart = true
+            refreshState()
+            return
+        }
         // 1) un altro indirizzo della stessa radio
         if (urlIndex + 1 < urls.size) {
             urlIndex++
@@ -408,25 +543,67 @@ class PlayerEngine(
             return
         }
         // 2) nuovi tentativi, ripartendo dalla ricerca dell'indirizzo aggiornato
+        val network = RetryPolicy.isNetwork(error.errorCode)
         attempts++
-        if (attempts <= MAX_RETRIES) {
-            val keep = attempts
-            main.postDelayed({
-                if (currentStation?.uuid == st.uuid) {
-                    startStation(st)
-                    attempts = keep
-                }
-            }, 2000)
+        val wait = RetryPolicy.delayMs(network, attempts)
+        if (wait != null) {
+            notice = if (online) "Riconnessione…" else "Senza rete, riprendo appena torna"
+            AppLog.i("Audio", "Tentativo $attempts fra $wait ms (rete ${if (online) "presente" else "assente"})")
+            val r = Runnable {
+                retry = null
+                if (currentStation?.uuid == st.uuid) startStation(st, isRetry = true)
+            }
+            retry = r
+            main.postDelayed(r, wait)
+            refreshState()
             return
         }
+        // 3) ci si ferma; se torna la rete entro poco la radio riparte da sola
+        if (network) networkErrorAt = SystemClock.elapsedRealtime()
+        needsRestart = true
         errorText = explain(error)
         refreshState()
+    }
+
+    /** Il telefono è di nuovo in rete: si riprova subito, senza aspettare il prossimo tentativo. */
+    private fun onNetworkBack() {
+        val st = currentStation ?: return
+        if (!player.playWhenReady) return
+        val recentError = errorText != null && networkErrorAt > 0L &&
+            SystemClock.elapsedRealtime() - networkErrorAt < RetryPolicy.RESUME_WINDOW_MS
+        if (retry != null || recentError) {
+            AppLog.i("Audio", "Rete tornata: ricollego ${st.name}")
+            attempts = 0
+            notice = "Riconnessione…"
+            startStation(st, isRetry = true)
+        }
+    }
+
+    private fun watchNetwork() {
+        try {
+            val cm = app.getSystemService(android.net.ConnectivityManager::class.java) ?: return
+            online = cm.activeNetwork != null
+            cm.registerDefaultNetworkCallback(object : android.net.ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: android.net.Network) {
+                    val back = !online || retry != null || networkErrorAt > 0L
+                    online = true
+                    if (back) onNetworkBack()
+                }
+
+                override fun onLost(network: android.net.Network) {
+                    online = false
+                    if (retry != null) notice = "Senza rete, riprendo appena torna"
+                }
+            }, main)
+        } catch (e: Throwable) {
+            AppLog.w("Audio", "Controllo della rete non disponibile", e)
+        }
     }
 
     private fun explain(e: PlaybackException): String = when (e.errorCode) {
         PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
         PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ->
-            "Connessione non riuscita. Controlla la rete."
+            if (online) "La radio non risponde. Riprova più tardi." else "Sei senza rete. La radio riparte appena torna."
         PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ->
             "La radio non risponde (errore del server)."
         PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
@@ -439,7 +616,7 @@ class PlayerEngine(
 
     fun resume() {
         val st = currentStation ?: return
-        if (errorText != null || player.mediaItemCount == 0 ||
+        if (needsRestart || errorText != null || player.mediaItemCount == 0 ||
             player.playbackState == Player.STATE_IDLE || player.playbackState == Player.STATE_ENDED
         ) {
             startStation(st)
@@ -449,9 +626,9 @@ class PlayerEngine(
     }
 
     fun togglePlayPause() {
-        if (resolving) {
-            resolveJob?.cancel()
-            resolving = false
+        if (resolving || retry != null) {
+            cancelPending()
+            needsRestart = true
             player.pause()
             refreshState()
             return
@@ -464,6 +641,15 @@ class PlayerEngine(
         if (!pausedByNoisy) return
         pausedByNoisy = false
         main.postDelayed({ if (!wantsPlay) resume() }, 1500)
+    }
+
+    /** Audio già scaricato e pronto da ascoltare (millisecondi). */
+    fun bufferedMs(): Long = if (resolving || retry != null) 0L else player.totalBufferedDuration.coerceAtLeast(0L)
+
+    /** Cambia il buffer: vale dal prossimo avvio o dal prossimo vuoto di rete. */
+    fun setBufferMode(mode: Int) {
+        settings.bufferMode = mode
+        loadControl.mode = BufferMode.of(mode)
     }
 
     /** Elenco scelto da Android Auto: serve per passare alla radio precedente/successiva anche in auto. */
@@ -526,7 +712,9 @@ class PlayerEngine(
 
     companion object {
         private const val STALE_MS = 20_000L
-        private const val MAX_RETRIES = 2
+        /** Attesa massima dell'indirizzo aggiornato prima di partire con quello noto. */
+        private const val RESOLVE_MS = 1_500L
+        private const val MAX_RECENT = 12
     }
 
     /** Volume multimediale del telefono come fattore lineare (0 dB = 1), per la loudness. */

@@ -8,14 +8,15 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import androidx.core.content.FileProvider
-import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.Locale
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
+import org.json.JSONObject
 
 /**
  * Aggiornamenti in app dalle Release di GitHub (stesso motore in tutte le app di Marco).
@@ -30,9 +31,14 @@ object AppUpdate {
     const val APP = "MLRadio"
     const val RELEASES_PAGE = "https://github.com/$REPO/releases"
     private const val API = "https://api.github.com/repos/$REPO/releases/latest"
+    /**
+     * File nel ramo main del repo: {"minVersion": 123, "message": "perché è importante"}.
+     * Chi ha una build più vecchia di minVersion deve aggiornare per forza; con 0 (o file assente) nessun obbligo.
+     */
+    private const val POLICY = "https://raw.githubusercontent.com/$REPO/main/update.json"
+    private const val PREFS = "update_prefs"
+    private const val KEY_SKIPPED = "skipped_code"
     private const val AUTHORITY_SUFFIX = ".files"
-    /** true se il numero di versione si ricava dal tag come x.y.z -> x*10000 + y*100 + z. */
-    private const val SEMVER_CODE = false
 
     class Release(
         val code: Long,
@@ -41,6 +47,10 @@ object AppUpdate {
         val size: Long,
         val pageUrl: String,
         val notes: String,
+        /** Aggiornamento importante: la finestra non si chiude finché non si aggiorna (vedi update.json). */
+        val forced: Boolean = false,
+        /** Motivo dell'aggiornamento importante (campo "message" di update.json), può essere vuoto. */
+        val message: String = "",
     )
 
     sealed class State {
@@ -98,10 +108,6 @@ object AppUpdate {
     private fun tagToCode(tag: String): Long {
         val nums = Regex("\\d+").findAll(tag).map { it.value.toLong() }.toList()
         if (nums.isEmpty()) return 0
-        if (SEMVER_CODE) {
-            val p = nums + listOf(0L, 0L, 0L)
-            return p[0] * 10000 + p[1] * 100 + p[2]
-        }
         return nums.last()
     }
 
@@ -118,14 +124,46 @@ object AppUpdate {
         }
     }
 
-    /** Chiude la finestra (non durante il download). */
+    /** Release a cui si riferisce lo stato attuale (null se non c'è un aggiornamento). */
+    private fun releaseOf(s: State): Release? = when (s) {
+        is State.Available -> s.release
+        is State.Downloading -> s.release
+        is State.Paused -> s.release
+        is State.Ready -> s.release
+        is State.Failed -> s.release
+        else -> null
+    }
+
+    /** true se la finestra è aperta per un aggiornamento importante: non si può chiudere. */
+    val blocking: Boolean
+        get() = visible && releaseOf(state)?.forced == true
+
+    /** Chiude la finestra (non durante il download, né per un aggiornamento importante). */
     fun hide() {
-        if (state is State.Downloading) return
+        if (state is State.Downloading || blocking) return
         visible = false
         fire()
     }
 
-    fun check(ctx: Context) {
+    /** "Salta questa versione": non la riproporre più all'avvio (la prossima sì). */
+    fun skip(ctx: Context) {
+        val r = releaseOf(state) ?: return
+        if (r.forced) return
+        ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putLong(KEY_SKIPPED, r.code).apply()
+        hide()
+    }
+
+    private fun skippedCode(ctx: Context): Long =
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getLong(KEY_SKIPPED, 0L)
+
+    /**
+     * Controllo all'apertura dell'app: se c'è una versione nuova apre la finestra
+     * (sempre per quelle importanti, per le altre solo se non è stata saltata).
+     * Senza internet non fa nulla e l'app si apre normalmente.
+     */
+    fun checkOnStart(ctx: Context) = check(ctx, startup = true)
+
+    fun check(ctx: Context, startup: Boolean = false) {
         val s = state
         if (s is State.Checking || s is State.Downloading) return
         val app = ctx.applicationContext
@@ -139,6 +177,7 @@ object AppUpdate {
                 } else {
                     val apk = finalFile(app, r)
                     val part = partFile(app, r)
+                    if (startup && (r.forced || skippedCode(app) != r.code)) visible = true
                     set(
                         when {
                             apk.exists() && apk.length() > 0 -> State.Ready(r, apk)
@@ -148,6 +187,7 @@ object AppUpdate {
                     )
                 }
             } catch (e: Exception) {
+                // all'avvio, senza internet, nessuna finestra: l'app entra comunque
                 set(State.Failed("Impossibile controllare gli aggiornamenti. Controlla la connessione.", null))
             }
         }.apply { name = "AppUpdate-check"; isDaemon = true }.start()
@@ -181,13 +221,7 @@ object AppUpdate {
     }
 
     fun cancel(ctx: Context) {
-        val r = when (val s = state) {
-            is State.Downloading -> s.release
-            is State.Paused -> s.release
-            is State.Failed -> s.release
-            is State.Ready -> s.release
-            else -> null
-        } ?: return
+        val r = releaseOf(state)?.takeIf { state !is State.Available } ?: return
         synchronized(lock) {
             cancelledRun = run.get()
             run.incrementAndGet()
@@ -199,7 +233,7 @@ object AppUpdate {
     }
 
     fun canInstall(ctx: Context): Boolean =
-        Build.VERSION.SDK_INT < 26 || ctx.packageManager.canRequestPackageInstalls()
+        ctx.packageManager.canRequestPackageInstalls()
 
     fun openInstallPermission(ctx: Context) {
         try {
@@ -263,18 +297,38 @@ object AppUpdate {
                     break
                 }
             }
+            val code = tagToCode(tag)
+            val (minVersion, message) = fetchPolicy(ctx)
+            val installed = installedCode(ctx)
             return Release(
-                code = tagToCode(tag),
+                code = code,
                 name = o.optString("name").ifBlank { tag },
                 apkUrl = url,
                 size = size,
                 pageUrl = o.optString("html_url").ifBlank { RELEASES_PAGE },
                 notes = o.optString("body"),
+                forced = minVersion > installed && code >= minVersion && code > installed,
+                message = message,
             )
         } finally {
             c.disconnect()
         }
     }
+
+    /** Legge update.json: (versione minima obbligatoria, motivo). In caso di errore nessun obbligo. */
+    private fun fetchPolicy(ctx: Context): Pair<Long, String> = try {
+        val c = connect(POLICY, ua(ctx))
+        c.useCaches = false
+        try {
+            if (c.responseCode != 200) 0L to ""
+            else {
+                val o = JSONObject(c.inputStream.bufferedReader().use { it.readText() })
+                o.optLong("minVersion", 0L) to o.optString("message")
+            }
+        } finally {
+            c.disconnect()
+        }
+    } catch (e: Exception) { 0L to "" }
 
     private fun dir(ctx: Context) = File(ctx.cacheDir, "updates").apply { mkdirs() }
     private fun partFile(ctx: Context, r: Release) = File(dir(ctx), "$APP-${r.code}.apk.part")
@@ -378,7 +432,7 @@ object AppUpdate {
 
     // ------------------------------------------------------------ testo
 
-    fun mb(bytes: Long): String = String.format(java.util.Locale.ITALY, "%.1f MB", bytes / 1048576.0)
+    fun mb(bytes: Long): String = String.format(Locale.ITALY, "%.1f MB", bytes / 1048576.0)
 
     fun progressText(done: Long, total: Long, speed: Long = -1): String {
         val sb = StringBuilder()

@@ -93,6 +93,49 @@ class ExploreState(private val env: AppEnv) {
     var hasMore by mutableStateOf(false)
         private set
 
+    /** Ricerca diretta: radio trovate mentre si scrive nella pagina iniziale o in un continente. */
+    var quick by mutableStateOf<List<Station>>(emptyList())
+        private set
+    var quickLoading by mutableStateOf(false)
+        private set
+    var quickError by mutableStateOf(false)
+        private set
+
+    /** Testo a cui si riferisce [quick]. */
+    var quickFor by mutableStateOf("")
+        private set
+
+    suspend fun quickSearch(text: String) {
+        quickLoading = true
+        quickError = false
+        try {
+            val list = RadioApi.search(SearchFilter(name = text, order = "clickcount"), 0, 120)
+            val here = continent
+            val near = if (here == null) list else list.filter { Continents.of(it.countryCode) == here }
+            // prima le radio il cui nome comincia così: scrivendo «deej» Deejay viene prima dei suoi canali
+            val (starts, others) = StationParser.dedupe(near).partition { it.name.startsWith(text, ignoreCase = true) }
+            quick = StationParser.sortOnlineFirst(starts + others)
+            quickFor = text
+            env.app.directory.remember(quick)
+            quickLoading = false
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            AppLog.w("Esplora", "Ricerca diretta non riuscita", e)
+            quick = emptyList()
+            quickFor = text
+            quickError = true
+            quickLoading = false
+        }
+    }
+
+    fun clearQuick() {
+        quick = emptyList()
+        quickFor = ""
+        quickLoading = false
+        quickError = false
+    }
+
     /** Ultimo testo con cui è stato caricato l'elenco (evita ricaricamenti inutili). */
     var loadedQuery = ""
         private set

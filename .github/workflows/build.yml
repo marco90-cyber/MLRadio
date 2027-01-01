@@ -8,6 +8,9 @@ on:
 permissions:
   contents: write
 
+# Parole speciali nel messaggio del commit:
+#   [bozza]      compila e prova, ma non pubblica la release
+#   [schermate]  disegna le schermate dell'app e le mette nel registro (lavoro «schermate»)
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -88,8 +91,46 @@ jobs:
           path: dist/*.apk
 
       - name: Crea release con l'APK
+        if: ${{ !contains(github.event.head_commit.message, '[bozza]') }}
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
           name: MLRadio 1.0.${{ github.run_number }}
+          # le novità mostrate nella finestra di aggiornamento dell'app
+          body_path: NOVITA.md
           files: dist/*.apk
+
+  schermate:
+    if: ${{ contains(github.event.head_commit.message, '[schermate]') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.9
+
+      - name: Disegna le schermate
+        run: |
+          export ANDROID_NDK_VERSION=$(ls "$ANDROID_HOME/ndk" | sort -V | tail -1)
+          gradle :app:testDebugUnitTest -Pschermate --stacktrace
+
+      - name: Mostra le schermate nel registro
+        if: always()
+        run: |
+          for f in app/build/schermate/*.jpg; do
+            echo "SCHERMATA-INIZIO $(basename "$f") $(sha256sum "$f" | cut -c1-16)"
+            base64 -w 3000 "$f"
+            echo "SCHERMATA-FINE"
+          done
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: schermate
+          path: app/build/schermate

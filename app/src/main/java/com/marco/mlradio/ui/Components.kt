@@ -3,7 +3,9 @@
 package com.marco.mlradio.ui
 
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -41,14 +43,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImagePainter
-import coil.compose.SubcomposeAsyncImage
-import coil.compose.SubcomposeAsyncImageContent
+import coil.compose.rememberAsyncImagePainter
+import coil.request.ImageRequest
 import com.marco.mlradio.data.Logos
 import com.marco.mlradio.data.Station
 import androidx.compose.runtime.LaunchedEffect
@@ -87,11 +91,8 @@ fun stationInitials(name: String): String {
     return (first.take(1) + (second?.take(1) ?: "")).uppercase()
 }
 
-/** Colore stabile ricavato dal nome. */
-private fun nameColor(name: String, dark: Boolean): Color {
-    val hue = ((name.lowercase().hashCode().toLong() and 0xffffffffL) % 360).toFloat()
-    return Color.hsl(hue, if (dark) 0.45f else 0.55f, if (dark) 0.38f else 0.45f)
-}
+/** Angoli della tessera di un logo: proporzionati, ma mai esagerati nei formati grandi. */
+fun logoShape(size: Dp): RoundedCornerShape = RoundedCornerShape(minOf(size / 5, 28.dp))
 
 /** Segnaposto quando non c'è un logo: iniziali o numero della radio su un colore ricavato dal nome. */
 @Composable
@@ -101,8 +102,8 @@ fun InitialsPlaceholder(name: String, size: Dp, modifier: Modifier = Modifier) {
     Box(
         modifier
             .size(size)
-            .clip(RoundedCornerShape(size / 5))
-            .background(nameColor(name, dark)),
+            .clip(logoShape(size))
+            .background(toneOf(nameHue(name), 0.5f, if (dark) 34 else 42)),
         contentAlignment = Alignment.Center
     ) {
         val fs = (size.value * when (text.length) { 1, 2 -> 0.40f; 3 -> 0.32f; else -> 0.26f }).sp
@@ -110,37 +111,43 @@ fun InitialsPlaceholder(name: String, size: Dp, modifier: Modifier = Modifier) {
     }
 }
 
-/** Logo da un indirizzo (http o file). Senza logo o se non si carica: [fallback]. */
+/** Logo da un indirizzo (http o file). Senza logo, mentre si carica o se non si carica: [fallback]. */
 @Composable
 fun StationLogo(logoUrl: String?, size: Dp, modifier: Modifier = Modifier, onError: () -> Unit = {}, fallback: @Composable () -> Unit = { RadioPlaceholder(size) }) {
     val url = logoUrl.orEmpty()
     Box(modifier.size(size), contentAlignment = Alignment.Center) {
         if (url.startsWith("http") || url.startsWith("file:")) {
-            val ctx = androidx.compose.ui.platform.LocalContext.current
-            val request = remember(url) {
-                coil.request.ImageRequest.Builder(ctx).data(url)
+            val ctx = LocalContext.current
+            // dimensione già nota: l'immagine si decodifica della misura giusta e gli elenchi scorrono meglio
+            val px = with(LocalDensity.current) { size.roundToPx() }.coerceAtLeast(1)
+            val request = remember(url, px) {
+                ImageRequest.Builder(ctx).data(url).size(px)
                     .transformations(com.marco.mlradio.data.TrimTransformation())
                     .build()
             }
-            SubcomposeAsyncImage(
-                model = request,
-                contentDescription = null,
-                contentScale = ContentScale.Fit,
-                modifier = Modifier.size(size),
-                onState = { s -> if (s is AsyncImagePainter.State.Error) onError() },
-            ) {
-                when (painter.state) {
-                    is AsyncImagePainter.State.Success -> Box(
-                        Modifier
-                            .size(size)
-                            .clip(RoundedCornerShape(size / 5))
-                            .background(Color.White),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        this@SubcomposeAsyncImage.SubcomposeAsyncImageContent(Modifier.padding(size / 14))
-                    }
-                    else -> fallback()
+            val painter = rememberAsyncImagePainter(request)
+            val state = painter.state
+            val failed = state is AsyncImagePainter.State.Error
+            LaunchedEffect(url, failed) { if (failed) onError() }
+            if (state is AsyncImagePainter.State.Success) {
+                val drawable = state.result.drawable
+                val look = remember(drawable) { LogoLooks.of(drawable) }
+                LaunchedEffect(url, look) { LogoLooks.known[url] = look }
+                val shape = logoShape(size)
+                val edge = if (look.tile == LogoLook.WHITE && !LocalDarkTheme.current) {
+                    Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f), shape)
+                } else Modifier
+                Box(
+                    Modifier.size(size).clip(shape).background(look.tileColor).then(edge),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Image(
+                        painter, contentDescription = null, contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize().padding(if (look.bleed) 0.dp else size / 11)
+                    )
                 }
+            } else {
+                fallback()
             }
         } else {
             fallback()
@@ -162,6 +169,36 @@ fun StationLogo(station: Station?, size: Dp, modifier: Modifier = Modifier) {
         onError = { if (url == station.favicon) Logos.markBroken(station) },
         fallback = { InitialsPlaceholder(station.name, size) },
     )
+}
+
+/** Immagine piccola di ciò che si ascolta: la copertina del brano se c'è, altrimenti il logo. */
+@Composable
+fun NowThumb(station: Station?, cover: String, size: Dp, modifier: Modifier = Modifier) {
+    if (cover.isBlank()) {
+        StationLogo(station, size, modifier)
+    } else {
+        CoverImage(cover, size, modifier) { StationLogo(station, size) }
+    }
+}
+
+/** Copertina quadrata con gli stessi angoli dei loghi; finché non è pronta mostra [waiting]. */
+@Composable
+fun CoverImage(url: String, size: Dp, modifier: Modifier = Modifier, waiting: @Composable () -> Unit) {
+    val ctx = LocalContext.current
+    val px = with(LocalDensity.current) { size.roundToPx() }.coerceAtLeast(1)
+    val painter = rememberAsyncImagePainter(
+        remember(url, px) { ImageRequest.Builder(ctx).data(url).size(px).scale(coil.size.Scale.FILL).build() }
+    )
+    Box(modifier.size(size), contentAlignment = Alignment.Center) {
+        if (painter.state is AsyncImagePainter.State.Success) {
+            Image(
+                painter, contentDescription = null, contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize().clip(logoShape(size))
+            )
+        } else {
+            waiting()
+        }
+    }
 }
 
 /** Riga di una radio: logo, nome, luogo/formato, cuore dei preferiti. Tocco = ascolta. */

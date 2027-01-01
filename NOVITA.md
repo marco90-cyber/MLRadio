@@ -1,0 +1,8 @@
+- Player nuovo: scorri i loghi o trascina la scala di sintonia per cambiare radio, con i colori del logo
+- Copertina del brano in onda, anche nella notifica, in auto e nella cronologia
+- Preferiti come tasti memoria: tienili premuti per cambiare l'ordine
+- Ultime radio ascoltate in cima ai preferiti
+- Esplora: le radio compaiono mentre scrivi
+- Buffer a scelta: avvio rapido, bilanciato o stabile
+- Se la rete cade la radio si ricollega da sola quando torna
+- Corretti: titolo del brano nella notifica e in auto, ripartenza della radio dopo una pausa, tasto indietro dall'equalizzatore, loghi bianchi invisibili

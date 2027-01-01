@@ -112,6 +112,15 @@ class PlaybackService : MediaLibraryService() {
         override fun hasNextMediaItem(): Boolean = app.engine.queue.size > 1
         override fun hasPreviousMediaItem(): Boolean = app.engine.queue.size > 1
 
+        // se la radio scelta non è ancora partita (pausa durante il collegamento) va avviata, non ripresa
+        override fun play() {
+            if (app.engine.needsRestart) app.engine.resume() else super.play()
+        }
+
+        override fun setPlayWhenReady(playWhenReady: Boolean) {
+            if (playWhenReady) play() else super.setPlayWhenReady(false)
+        }
+
         override fun seekToNext() = app.engine.next()
         override fun seekToNextMediaItem() = app.engine.next()
         override fun seekToPrevious() = app.engine.previous()

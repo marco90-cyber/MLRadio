@@ -3,7 +3,12 @@
 package com.marco.mlradio.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -16,6 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Favorite
@@ -23,6 +29,7 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -36,9 +43,13 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.marco.mlradio.audio.EngineState
+import com.marco.mltheme.Motion
 
 @Composable
 fun MainScreen(env: AppEnv) {
@@ -95,7 +106,11 @@ fun MainScreen(env: AppEnv) {
             }
         }
 
-        if (env.showPlayer) PlayerScreen(env)
+        AnimatedVisibility(
+            visible = env.showPlayer,
+            enter = slideInVertically(tween(Motion.ALL_APPS_OPEN, easing = Motion.EmphasizedDecelerate)) { it },
+            exit = slideOutVertically(tween(Motion.SHEET, easing = Motion.StandardAccelerate)) { it },
+        ) { PlayerScreen(env) }
         if (env.showAbout) AboutScreen(env)
         if (env.showEq) {
             Box(Modifier.fillMaxSize().blockTouches()) { EqualizerScreen(env) }
@@ -107,27 +122,40 @@ fun MainScreen(env: AppEnv) {
 }
 }
 
+/** Barra con la radio in ascolto: si tocca (o si trascina in su) per aprire il player. */
 @Composable
 private fun MiniPlayer(env: AppEnv) {
     val engine = env.engine
     val st = engine.currentStation ?: return
+    val cs = MaterialTheme.colorScheme
     Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        modifier = Modifier.fillMaxWidth().clickable { env.showPlayer = true }
+        color = cs.secondaryContainer,
+        contentColor = cs.onSecondaryContainer,
+        shape = RoundedCornerShape(22.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 10.dp, end = 10.dp, bottom = 8.dp)
+            .pointerInput(Unit) { detectVerticalDragGestures { _, dy -> if (dy < -6f) env.showPlayer = true } }
+            .clip(RoundedCornerShape(22.dp))
+            .clickable(onClickLabel = "Apri il player") { env.showPlayer = true }
     ) {
-        Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            StationLogo(st, 44.dp)
+        Row(Modifier.padding(start = 8.dp, top = 8.dp, bottom = 8.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            NowThumb(st, engine.songCover, 48.dp)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(st.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    st.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis
+                )
                 val sub = when (engine.state) {
-                    EngineState.CONNECTING -> "Connessione…"
+                    EngineState.CONNECTING -> engine.notice ?: "Connessione…"
                     EngineState.BUFFERING -> "Caricamento…"
                     EngineState.ERROR -> engine.errorText ?: "Errore"
+                    EngineState.PAUSED -> "In pausa"
                     else -> engine.nowPlaying.ifBlank { "In diretta" }
                 }
                 Text(
-                    sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    sub, style = MaterialTheme.typography.bodySmall, color = cs.onSecondaryContainer.copy(alpha = 0.8f),
                     maxLines = 1, overflow = TextOverflow.Ellipsis
                 )
             }
@@ -139,6 +167,11 @@ private fun MiniPlayer(env: AppEnv) {
                         if (engine.wantsPlay) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                         contentDescription = if (engine.wantsPlay) "Pausa" else "Ascolta"
                     )
+                }
+            }
+            if (engine.queue.size > 1) {
+                IconButton(onClick = { engine.next() }) {
+                    Icon(Icons.Filled.SkipNext, contentDescription = "Radio successiva")
                 }
             }
         }

@@ -1,5 +1,7 @@
 package com.marco.mlradio.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -14,6 +16,15 @@ fun openUrl(ctx: Context, url: String) {
     } catch (_: Exception) {
         Toast.makeText(ctx, "Nessuna app per aprire il link", Toast.LENGTH_SHORT).show()
     }
+}
+
+fun spotifySearch(song: String): String = "https://open.spotify.com/search/" + Uri.encode(song)
+
+fun youtubeSearch(song: String): String = "https://www.youtube.com/results?search_query=" + Uri.encode(song)
+
+fun copyText(ctx: Context, text: String) {
+    // da Android 13 la conferma «copiato» la mostra già il sistema
+    ctx.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("MLRadio", text))
 }
 
 /** Impedisce che i tocchi su una schermata a tutto schermo arrivino a quella che sta sotto. */

@@ -5,6 +5,7 @@ import android.os.Bundle
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.MimeTypes
+import com.marco.mlradio.data.SongTitle
 import com.marco.mlradio.data.Station
 
 /** Conversione fra radio e MediaItem di Media3 (notifica, Android Auto). */
@@ -40,10 +41,7 @@ object StationItems {
         return MediaItem.Builder().setMediaId(st.uuid).setMediaMetadata(meta.build()).build()
     }
 
-    /**
-     * Voce riproducibile. Titolo "In diretta" e artista = nome della radio: quando la radio invia il titolo
-     * del brano, Media3 lo sostituisce al titolo e la notifica mostra "brano / nome radio".
-     */
+    /** Voce riproducibile: «In diretta» finché la radio non manda un titolo (poi vedi [liveMetadata]). */
     fun playItem(st: Station, url: String): MediaItem {
         val meta = MediaMetadata.Builder()
             .setTitle("In diretta")
@@ -56,6 +54,17 @@ object StationItems {
         val b = MediaItem.Builder().setMediaId(st.uuid).setUri(url).setMediaMetadata(meta.build())
         if (st.hls || url.contains(".m3u8", ignoreCase = true)) b.setMimeType(MimeTypes.APPLICATION_M3U8)
         return b.build()
+    }
+
+    /** Dati da mostrare fuori dall'app mentre si ascolta: brano, artista · radio, copertina o logo. */
+    fun liveMetadata(base: MediaMetadata, st: Station, song: String, cover: String): MediaMetadata {
+        val s = SongTitle.parse(song)
+        return base.buildUpon()
+            .setTitle(s.title.ifBlank { "In diretta" })
+            .setArtist(if (s.artist.isBlank()) st.name else s.artist + " · " + st.name)
+            .setStation(st.name)
+            .setArtworkUri(if (cover.isNotBlank()) Uri.parse(cover) else artwork(st))
+            .build()
     }
 
     fun stationFrom(item: MediaItem?): Station? =

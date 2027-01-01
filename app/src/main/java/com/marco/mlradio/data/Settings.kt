@@ -55,8 +55,21 @@ class Settings(context: Context) {
     var themeMode by IntPref(sp, "theme_mode", 0)
     var dynamicColor by BoolPref(sp, "dynamic_color", true)
 
+    /** Il player prende i colori dal logo della radio. */
+    var logoColors by BoolPref(sp, "logo_colors", true)
+
+    /** Preferiti come tasti memoria (griglia) oppure in elenco. */
+    var favoritesGrid by BoolPref(sp, "favorites_grid", true)
+
     /** Curva dell'equalizzatore fissata in alto: scorrendo diventa una striscia compatta. */
     var curvePinned by BoolPref(sp, "curve_pinned", true)
+
+    // Ascolto
+    /** Buffer: 0 avvio rapido, 1 bilanciato, 2 stabile (vedi BufferMode). */
+    var bufferMode by IntPref(sp, "buffer_mode", 1)
+
+    /** Cerca online la copertina del brano in onda. */
+    var songCovers by BoolPref(sp, "song_covers", true)
 
     // Comportamento
     var resumeOnConnect by BoolPref(sp, "resume_on_connect", true)

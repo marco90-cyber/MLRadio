@@ -20,13 +20,48 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
+
+/** Stato del motore leggibile da Compose: le pagine che lo usano si aggiornano da sole. */
+object AppUpdateStatus {
+    var state: AppUpdate.State by mutableStateOf(AppUpdate.state)
+        private set
+
+    init {
+        AppUpdate.addListener { state = AppUpdate.state }
+    }
+
+    /** L'ultima release trovata, se è più nuova di quella installata. */
+    val release: AppUpdate.Release?
+        get() = when (val s = state) {
+            is AppUpdate.State.Available -> s.release
+            is AppUpdate.State.Downloading -> s.release
+            is AppUpdate.State.Paused -> s.release
+            is AppUpdate.State.Ready -> s.release
+            is AppUpdate.State.Failed -> s.release
+            else -> null
+        }
+
+    val checking: Boolean get() = state is AppUpdate.State.Checking
+
+    /** Riga di stato per le impostazioni. */
+    val text: String
+        get() = when (val s = state) {
+            AppUpdate.State.Idle -> "Tocca per controllare"
+            AppUpdate.State.Checking -> "Controllo in corso…"
+            is AppUpdate.State.UpToDate -> "Nessun aggiornamento (hai l'ultima)"
+            is AppUpdate.State.Failed -> if (s.release == null) "Controllo non riuscito (connessione?)" else "Disponibile: ${s.release.name}"
+            else -> release?.let { "Disponibile: ${it.name}" } ?: ""
+        }
+}
 
 /** Da mettere una volta nella radice dell'interfaccia: mostra la finestra quando si chiama [AppUpdate.open]. */
 @Composable
@@ -45,15 +80,18 @@ fun AppUpdateHost() {
 private fun AppUpdateDialog(s: AppUpdate.State) {
     val ctx = LocalContext.current
     val downloading = s is AppUpdate.State.Downloading
+    // aggiornamento importante: niente chiusura (indietro, tocco fuori, Chiudi)
+    val forced = AppUpdate.blocking
+    val closable = !downloading && !forced
     AlertDialog(
         onDismissRequest = { AppUpdate.hide() },
-        properties = DialogProperties(dismissOnBackPress = !downloading, dismissOnClickOutside = !downloading),
+        properties = DialogProperties(dismissOnBackPress = closable, dismissOnClickOutside = closable),
         title = {
             Text(
                 when (s) {
                     AppUpdate.State.Idle, AppUpdate.State.Checking -> "Controllo aggiornamenti…"
                     is AppUpdate.State.UpToDate -> "Nessun aggiornamento"
-                    is AppUpdate.State.Available -> "Nuova versione disponibile"
+                    is AppUpdate.State.Available -> if (forced) "Aggiornamento importante" else "Nuova versione disponibile"
                     is AppUpdate.State.Downloading -> "Download in corso…"
                     is AppUpdate.State.Paused -> "Download in pausa"
                     is AppUpdate.State.Ready -> "Pronto da installare"
@@ -75,43 +113,15 @@ private fun AppUpdateDialog(s: AppUpdate.State) {
                     is AppUpdate.State.UpToDate ->
                         Text("Hai già l'ultima versione (${s.installed}).")
                     is AppUpdate.State.Available -> ReleaseInfo(s.release)
-                    is AppUpdate.State.Downloading -> {
-                        Text(s.release.name, style = MaterialTheme.typography.bodyMedium)
-                        Spacer(Modifier.height(12.dp))
-                        Bar(s.done, s.total)
-                        Spacer(Modifier.height(8.dp))
-                        Text(AppUpdate.progressText(s.done, s.total, s.speed), style = MaterialTheme.typography.bodySmall)
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            "Lo schermo resta acceso fino alla fine del download.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    is AppUpdate.State.Paused -> {
-                        Text(s.release.name, style = MaterialTheme.typography.bodyMedium)
-                        Spacer(Modifier.height(12.dp))
-                        Bar(s.done, s.total)
-                        Spacer(Modifier.height(8.dp))
-                        Text(AppUpdate.progressText(s.done, s.total), style = MaterialTheme.typography.bodySmall)
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            "Tocca «Riprendi» per continuare da dove si è fermato.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+                    is AppUpdate.State.Downloading ->
+                        Progress(s.release.name, s.done, s.total, s.speed, "Lo schermo resta acceso fino alla fine del download.")
+                    is AppUpdate.State.Paused ->
+                        Progress(s.release.name, s.done, s.total, hint = "Tocca «Riprendi» per continuare da dove si è fermato.")
                     is AppUpdate.State.Ready ->
                         Text("${s.release.name} è stata scaricata. Tocca «Installa» e conferma nella finestra di Android.")
-                    is AppUpdate.State.Failed -> {
-                        Text(s.message)
-                        if (s.release != null && s.done > 0) {
-                            Spacer(Modifier.height(12.dp))
-                            Bar(s.done, s.total)
-                            Spacer(Modifier.height(8.dp))
-                            Text(AppUpdate.progressText(s.done, s.total), style = MaterialTheme.typography.bodySmall)
-                        }
-                    }
+                    is AppUpdate.State.Failed ->
+                        if (s.release != null && s.done > 0) Progress(s.message, s.done, s.total)
+                        else Text(s.message)
                 }
             }
         },
@@ -119,7 +129,15 @@ private fun AppUpdateDialog(s: AppUpdate.State) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 when (s) {
                     is AppUpdate.State.Available ->
-                        Button(onClick = { AppUpdate.download(ctx) }) { Text("Scarica") }
+                        if (forced) {
+                            Button(onClick = { AppUpdate.download(ctx) }) { Text("Aggiorna ora") }
+                        } else {
+                            Column(horizontalAlignment = Alignment.End) {
+                                Button(onClick = { AppUpdate.download(ctx) }) { Text("Aggiorna ora") }
+                                TextButton(onClick = { AppUpdate.hide() }) { Text("Più tardi") }
+                                TextButton(onClick = { AppUpdate.skip(ctx) }) { Text("Salta questa versione") }
+                            }
+                        }
                     is AppUpdate.State.Downloading -> {
                         TextButton(onClick = { AppUpdate.cancel(ctx) }) { Text("Annulla") }
                         FilledTonalButton(onClick = { AppUpdate.pause() }) { Text("Pausa") }
@@ -143,11 +161,25 @@ private fun AppUpdateDialog(s: AppUpdate.State) {
             }
         },
         dismissButton = {
-            if (s is AppUpdate.State.Available || s is AppUpdate.State.Paused || s is AppUpdate.State.Ready || s is AppUpdate.State.Failed) {
+            if (!forced && (s is AppUpdate.State.Paused || s is AppUpdate.State.Ready || s is AppUpdate.State.Failed)) {
                 TextButton(onClick = { AppUpdate.hide() }) { Text("Chiudi") }
             }
         },
     )
+}
+
+/** Titolo, barra e quantità scaricata; [hint] è la riga di aiuto sotto. */
+@Composable
+private fun Progress(title: String, done: Long, total: Long, speed: Long = -1, hint: String? = null) {
+    Text(title)
+    Spacer(Modifier.height(12.dp))
+    Bar(done, total)
+    Spacer(Modifier.height(8.dp))
+    Text(AppUpdate.progressText(done, total, speed), style = MaterialTheme.typography.bodySmall)
+    if (hint != null) {
+        Spacer(Modifier.height(4.dp))
+        Text(hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
 }
 
 @Composable
@@ -166,6 +198,18 @@ private fun Bar(done: Long, total: Long) {
 private fun ReleaseInfo(r: AppUpdate.Release) {
     val ctx = LocalContext.current
     Column(Modifier.heightIn(max = 300.dp).verticalScroll(rememberScrollState())) {
+        if (r.forced) {
+            Text(
+                "Per continuare a usare MLRadio devi aggiornare.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.error,
+            )
+            if (r.message.isNotBlank()) {
+                Spacer(Modifier.height(4.dp))
+                Text(r.message.take(500), style = MaterialTheme.typography.bodyMedium)
+            }
+            Spacer(Modifier.height(8.dp))
+        }
         Text("${r.name} (installata: ${AppUpdate.installedName(ctx)})", style = MaterialTheme.typography.bodyMedium)
         if (r.size > 0) {
             Spacer(Modifier.height(4.dp))
@@ -173,6 +217,8 @@ private fun ReleaseInfo(r: AppUpdate.Release) {
         }
         if (r.notes.isNotBlank()) {
             Spacer(Modifier.height(8.dp))
+            Text("Novità", style = MaterialTheme.typography.labelMedium)
+            Spacer(Modifier.height(2.dp))
             Text(r.notes.take(1500), style = MaterialTheme.typography.bodySmall)
         }
     }

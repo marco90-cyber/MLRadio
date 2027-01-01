@@ -19,6 +19,7 @@ class AppEnv(val app: MLRadioApp) {
     val feedback: Haptics get() = app.haptics
     val favorites: StationStore get() = app.favorites
     val custom: StationStore get() = app.custom
+    val recent: StationStore get() = app.recent
     val history: HistoryStore get() = app.history
 
     /** 0 Preferiti, 1 Esplora, 2 Cronologia, 3 Impostazioni */
@@ -51,6 +52,21 @@ class AppEnv(val app: MLRadioApp) {
     fun play(st: Station, queue: List<Station>) {
         app.directory.remember(queue)
         engine.play(st, queue)
+    }
+
+    /** Da «Ascoltate di recente»: se è un preferito la scala di sintonia è quella dei preferiti. */
+    fun playRecent(st: Station) {
+        val favs = favorites.items
+        play(st, if (favs.any { it.uuid == st.uuid }) favs else recent.items)
+    }
+
+    /** Salva il nuovo ordine dei preferiti, anche per i tasti precedente/successiva. */
+    fun reorderFavorites(list: List<Station>) {
+        val now = favorites.items
+        // se nel frattempo i preferiti sono cambiati (es. dall'auto) non si perde nulla
+        val order = list.withIndex().associate { it.value.uuid to it.index }
+        favorites.replaceAll(now.sortedBy { order[it.uuid] ?: Int.MAX_VALUE })
+        engine.reorderQueue(favorites.items)
     }
 
     fun toggleFavorite(st: Station) {

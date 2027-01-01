@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -124,6 +125,15 @@ private fun CountryList(env: AppEnv, continent: Continent?) {
     }
     val summary = remember(ex.countries) { ex.continentSummary() }
     val home = remember(ex.countries) { ex.homeCountry }
+    // le radio si cercano da sole poco dopo l'ultimo carattere digitato
+    val searching = q.length >= 2
+    LaunchedEffect(q, continent) {
+        if (!searching) ex.clearQuick()
+        else if (ex.quickFor != q || ex.quickError) {
+            delay(350)
+            ex.quickSearch(q)
+        }
+    }
     LazyColumn(Modifier.fillMaxSize()) {
         item(key = "search") {
             OutlinedTextField(
@@ -145,17 +155,20 @@ private fun CountryList(env: AppEnv, continent: Continent?) {
                     .padding(horizontal = 16.dp, vertical = 8.dp)
             )
         }
-        if (q.length >= 2) {
-            item(key = "global") {
-                ListItem(
-                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                    modifier = Modifier.clickable { ex.openGlobalSearch(q) },
-                    leadingContent = { Icon(Icons.Filled.Public, null, tint = MaterialTheme.colorScheme.primary) },
-                    headlineContent = { Text("Cerca «$q» tra le radio di tutto il mondo") },
-                    supportingContent = { Text("Per nome della radio") },
-                )
+        if (searching) {
+            // i paesi che cominciano così stanno in cima: scrivendo «ital» si va subito all'Italia
+            val (top, rest) = filtered.partition { it.localName.startsWith(q, ignoreCase = true) }
+            val first = top.take(3)
+            itemsIndexed(first, key = { i, c -> "t-${c.code}-$i" }) { _, c -> CountryRow(c) { ex.openCountry(c) } }
+            quickResults(env, q, continent)
+            val more = top.drop(3) + rest
+            if (more.isNotEmpty()) {
+                item(key = "more-title") { SectionTitle(if (first.isEmpty()) "Paesi" else "Altri paesi") }
+                itemsIndexed(more, key = { i, c -> "c-${c.code}-$i" }) { _, c -> CountryRow(c) { ex.openCountry(c) } }
             }
-        } else if (continent == null) {
+            return@LazyColumn
+        }
+        if (continent == null) {
             item(key = "custom") {
                 ListItem(
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
@@ -231,6 +244,47 @@ private fun CountryList(env: AppEnv, continent: Continent?) {
         }
     }
 }
+
+/** Radio trovate con la ricerca diretta: si ascoltano con un tocco, senza aprire altre pagine. */
+private fun LazyListScope.quickResults(env: AppEnv, q: String, continent: Continent?) {
+    val ex = env.explore
+    item(key = "quick-title") {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            SectionTitle("Radio")
+            if (ex.quickLoading) CircularProgressIndicator(Modifier.padding(top = 8.dp).size(16.dp), strokeWidth = 2.dp)
+        }
+    }
+    val shown = ex.quick.take(QUICK_MAX)
+    itemsIndexed(shown, key = { i, st -> "q-${st.uuid}-$i" }) { _, st -> StationItem(env, st, ex.quick) }
+    when {
+        ex.quickError -> item(key = "quick-error") {
+            Text(
+                "Ricerca non riuscita. Controlla la connessione e modifica il testo per riprovare.",
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium
+            )
+        }
+        shown.isEmpty() && !ex.quickLoading && ex.quickFor == q -> item(key = "quick-none") {
+            Text(
+                if (continent == null) "Nessuna radio con questo nome." else "Nessuna radio con questo nome in ${continent.name}.",
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium
+            )
+        }
+        ex.quick.size > QUICK_MAX -> item(key = "quick-all") {
+            ListItem(
+                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                modifier = Modifier.clickable { ex.openGlobalSearch(q) },
+                leadingContent = { Icon(Icons.Filled.Public, null, tint = MaterialTheme.colorScheme.primary) },
+                headlineContent = { Text("Tutte le radio con «$q»") },
+                supportingContent = { Text("Con filtri per genere e ordine") },
+                trailingContent = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null) },
+            )
+        }
+    }
+}
+
+private const val QUICK_MAX = 25
 
 @Composable
 private fun SectionTitle(text: String) {
