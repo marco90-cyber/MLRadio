@@ -66,6 +66,9 @@ class EqAudioProcessor : BaseAudioProcessor() {
     @Volatile var scannedGain: ReplayGain.Info? = null
         set(value) { field = value; configVersion++ }
 
+    /** Formato reale uscito dal decoder (frequenza, canali), a ogni cambio di flusso. Chiamato dal thread audio. */
+    @Volatile var onFormat: ((Int, Int) -> Unit)? = null
+
     private var appliedVersion = -1
     private var sampleRate = 0
     private var channels = 0
@@ -112,6 +115,7 @@ class EqAudioProcessor : BaseAudioProcessor() {
         firstBuffer = true
         AppLog.i("Audio", "DSP configurato: ${encName(inEnc)}, $sampleRate Hz, $channels can. -> ${encName(outEnc)}")
         appliedVersion = -1
+        onFormat?.invoke(sampleRate, channels)
         val outC = if (outEnc == NativeDsp.ENC_16) C.ENCODING_PCM_16BIT else C.ENCODING_PCM_FLOAT
         return AudioProcessor.AudioFormat(outRate, channels, outC)
     }

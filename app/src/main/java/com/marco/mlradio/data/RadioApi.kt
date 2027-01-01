@@ -59,10 +59,11 @@ object RadioApi {
     private val servers = listOf(
         "https://de1.api.radio-browser.info",
         "https://de2.api.radio-browser.info",
-        "https://nl1.api.radio-browser.info",
-        "https://at1.api.radio-browser.info",
         "https://all.api.radio-browser.info",
     )
+
+    /** Il server ha risposto che la richiesta non va bene (es. 404: radio non più nel database). */
+    class RefusedException(val code: Int) : IOException("HTTP $code")
 
     @Volatile
     private var preferred = 0
@@ -79,6 +80,8 @@ object RadioApi {
             c.setRequestProperty("User-Agent", USER_AGENT)
             c.setRequestProperty("Accept", "application/json")
             val code = c.responseCode
+            // 408 e 429 dipendono dal momento: si prova un altro server
+            if (code in 400..499 && code != 408 && code != 429) throw RefusedException(code)
             if (code !in 200..299) throw IOException("HTTP $code")
             return c.inputStream.bufferedReader().use { it.readText() }
         } finally {
@@ -97,6 +100,11 @@ object RadioApi {
                 preferred = idx
                 AppLog.i("Rete", "GET $host${shorten(path)} → ${text.length / 1024} KB in ${System.currentTimeMillis() - t0} ms")
                 return text
+            } catch (e: RefusedException) {
+                // i server hanno gli stessi dati: chiedere agli altri darebbe la stessa risposta
+                preferred = idx
+                AppLog.i("Rete", "GET $host${shorten(path)}: HTTP ${e.code} in ${System.currentTimeMillis() - t0} ms")
+                throw e
             } catch (e: Exception) {
                 AppLog.w("Rete", "GET $host${shorten(path)} fallita dopo ${System.currentTimeMillis() - t0} ms: ${e.javaClass.simpleName}: ${e.message}")
                 last = e
@@ -161,8 +169,10 @@ object RadioApi {
         var result = emptyList<RegionInfo>()
         for (name in country.names.take(3)) {
             val c = enc(name).replace("+", "%20")
-            // Più percorsi: il formato accettato dal server cambia fra versioni.
-            for (path in listOf("/json/states/$c", "/json/states/$c/")) {
+            // Con la barra finale il server elenca le regioni del paese; senza, cerca le regioni che si chiamano
+            // come il paese e ne trova una sola (per l'Italia «Italy»), quindi si prova per seconda.
+            for (path in listOf("/json/states/$c/", "/json/states/$c")) {
+                val before = raw.size
                 val text = try {
                     get(path)
                 } catch (_: Exception) {
@@ -178,12 +188,21 @@ object RadioApi {
                 } catch (e: Exception) {
                     AppLog.w("Esplora", "Risposta regioni non leggibile ($path)", e)
                 }
-                break
+                if (raw.size - before > 1) break
             }
         }
         result = Regions.merge(raw.distinct(), country.code, country.name)
         AppLog.i("Esplora", "Regioni di ${country.code}: ${raw.size} voci grezze → ${result.size} regioni")
         result
+    }
+
+    /** Regioni ricavate dalle radio più votate del paese, se il server non ne dà l'elenco. */
+    suspend fun statesFromStations(country: Country): List<RegionInfo> {
+        val list = search(SearchFilter(countryCode = country.code, order = "votes"), 0, 500)
+        val counts = list.filter { it.state.isNotBlank() }.groupingBy { it.state }.eachCount().toList()
+        return Regions.merge(counts, country.code, country.name).also {
+            AppLog.i("Esplora", "Regioni di ${country.code} ricavate da ${list.size} radio: ${it.size}")
+        }
     }
 
     /** Radio di una regione: una ricerca per ogni scrittura originale, poi unione senza doppioni. */

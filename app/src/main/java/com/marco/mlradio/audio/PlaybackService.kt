@@ -258,7 +258,23 @@ class PlaybackService : MediaLibraryService() {
         private suspend fun regionsOf(code: String): List<com.marco.mlradio.data.RegionInfo> {
             regionCache[code]?.let { return it }
             val country = countries().firstOrNull { it.code == code } ?: return emptyList()
-            return RadioApi.states(country).also { if (it.isNotEmpty()) regionCache[code] = it }
+            return RadioApi.states(country).ifEmpty { RadioApi.statesFromStations(country) }
+                .also { if (it.isNotEmpty()) regionCache[code] = it }
+        }
+
+        /**
+         * Elenchi già scaricati. Android Auto richiede gli stessi elenchi più volte di fila (e quelli dei paesi
+         * visibili in anticipo): si tengono per mezz'ora invece di riscaricare ogni volta centinaia di KB.
+         */
+        private val searches = object : LinkedHashMap<String, Pair<Long, List<Station>>>(16, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Long, List<Station>>>): Boolean = size > 24
+        }
+
+        private suspend fun search(f: SearchFilter, limit: Int): List<Station> {
+            val key = "$f|$limit"
+            val now = android.os.SystemClock.elapsedRealtime()
+            searches[key]?.let { (at, list) -> if (now - at < SEARCH_TTL_MS) return list }
+            return RadioApi.search(f, 0, limit).also { searches[key] = now to it }
         }
 
         private suspend fun children(parentId: String): List<MediaItem> {
@@ -290,13 +306,13 @@ class PlaybackService : MediaLibraryService() {
                         folder("g|$code", "Genere", R.drawable.ic_auto_genre, group = pick),
                         folder("r|$code", "Regione", R.drawable.ic_auto_place, listStyle = true, group = pick),
                     )
-                    val all = RadioApi.search(SearchFilter(countryCode = code, order = "name"), 0, 500)
+                    val all = search(SearchFilter(countryCode = code, order = "name"), 500)
                     out += stationItems(StationParser.dedupe(all), group = "Tutte le radio (A-Z)")
                     return out
                 }
                 parentId.startsWith("o|") -> {
                     val (_, code, order) = parentId.split('|', limit = 3)
-                    val list = RadioApi.search(SearchFilter(countryCode = code, order = order), 0, 200)
+                    val list = search(SearchFilter(countryCode = code, order = order), 200)
                     return stationItems(StationParser.sortOnlineFirst(StationParser.dedupe(list)))
                 }
                 parentId.startsWith("g|") -> {
@@ -305,7 +321,7 @@ class PlaybackService : MediaLibraryService() {
                 }
                 parentId.startsWith("t|") -> {
                     val (_, code, tag) = parentId.split('|', limit = 3)
-                    val list = RadioApi.search(SearchFilter(countryCode = code, tag = tag, order = "clickcount"), 0, 200)
+                    val list = search(SearchFilter(countryCode = code, tag = tag, order = "clickcount"), 200)
                     return stationItems(StationParser.sortOnlineFirst(StationParser.dedupe(list)))
                 }
                 parentId.startsWith("r|") -> {
@@ -424,6 +440,7 @@ class PlaybackService : MediaLibraryService() {
         private const val KEY_GROUP = "android.media.browse.CONTENT_STYLE_GROUP_TITLE_HINT"
         private const val STYLE_LIST = 1
         private const val STYLE_GRID = 2
+        private const val SEARCH_TTL_MS = 30 * 60_000L
         private const val CMD_FAV = "com.marco.mlradio.TOGGLE_FAVORITE"
         private const val CMD_FAV_ADD = "com.marco.mlradio.FAVORITE_ADD"
         private const val CMD_FAV_REMOVE = "com.marco.mlradio.FAVORITE_REMOVE"

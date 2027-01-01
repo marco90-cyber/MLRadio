@@ -19,7 +19,8 @@ data class SongTitle(val artist: String, val title: String) {
 
     companion object {
         private val separator = Regex("\\s+[-–—]\\s+")
-        private val brackets = Regex("\\([^)]*\\)|\\[[^]]*]|\\{[^}]*}")
+        // su Android (ICU) le parentesi di chiusura vanno sempre precedute da \, altrimenti l'app si chiude
+        private val brackets = Regex("\\([^)]*\\)|\\[[^\\]]*\\]|\\{[^}]*\\}")
         private val guests = Regex("\\s+(?:feat|ft|featuring|vs)\\b\\.?.*$", RegexOption.IGNORE_CASE)
         private val joined = Regex("\\s*(?:,|;|&|\\+|/|\\s+e\\s+|\\s+and\\s+)\\s*", RegexOption.IGNORE_CASE)
         private val version = Regex(

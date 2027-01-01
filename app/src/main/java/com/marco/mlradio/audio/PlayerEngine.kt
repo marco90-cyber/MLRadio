@@ -130,6 +130,10 @@ class PlayerEngine(
 
     /** Momento in cui il flusso ha iniziato a suonare (0 = non ancora). */
     private var connectedAt = 0L
+
+    /** Frequenza dichiarata dal flusso, e true quando si conosce quella reale uscita dal decoder. */
+    private var declaredRate = 0
+    private var decoded = false
     private var coverJob: Job? = null
     private val loadControl = RadioLoadControl()
     private var connectedOnce = false
@@ -180,6 +184,7 @@ class PlayerEngine(
         // nessun volume dell'app: la dissolvenza lavora sul volume pieno
         controls = FadingPlayer(player, { settings.dsp.fades }) { 1f }
 
+        eqProcessor.onFormat = { rate, ch -> scope.launch { onDecodedFormat(rate, ch) } }
         eqProcessor.setSettings(settings.dsp)
         settings.onDspChanged = { cfg ->
             eqProcessor.setSettings(cfg)
@@ -263,8 +268,12 @@ class PlayerEngine(
                         codecLabel = codecName(f.sampleMimeType, f.codecs)
                         val br = if (f.bitrate > 0) f.bitrate / 1000 else 0
                         if (br > 0) bitrateKbps = br
-                        sampleRate = if (f.sampleRate > 0) f.sampleRate else 0
-                        channels = if (f.channelCount > 0) f.channelCount else 0
+                        declaredRate = f.sampleRate.coerceAtLeast(0)
+                        if (!decoded) {
+                            sampleRate = declaredRate
+                            channels = f.channelCount.coerceAtLeast(0)
+                        }
+                        refineCodec()
                         AppLog.i(
                             "Audio",
                             "Flusso: ${f.sampleMimeType} ${f.codecs ?: ""} ${f.sampleRate} Hz, ${f.channelCount} ch, bitrate=${f.bitrate}"
@@ -342,9 +351,24 @@ class PlayerEngine(
         bitrateKbps = 0
         sampleRate = 0
         channels = 0
+        declaredRate = 0
+        decoded = false
         icyBitrate = 0
         lastRecorded = ""
         connectedOnce = false
+    }
+
+    /** Le radio HE-AAC dichiarano metà frequenza (e a volte mono): fa fede ciò che esce dal decoder. */
+    private fun onDecodedFormat(rate: Int, ch: Int) {
+        if (resolving) return
+        decoded = true
+        sampleRate = rate
+        channels = ch
+        refineCodec()
+    }
+
+    private fun refineCodec() {
+        if (codecLabel == "AAC" && decoded && declaredRate > 0 && sampleRate == declaredRate * 2) codecLabel = "HE-AAC"
     }
 
     private fun codecName(mime: String?, codecs: String?): String {
