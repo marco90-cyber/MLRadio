@@ -2,6 +2,15 @@
 
 App Android per ascoltare le radio di tutto il mondo.
 
+<p>
+<img src="docs/screenshots/1.jpg" width="200" alt="Player con la copertina del brano, tema scuro">
+<img src="docs/screenshots/2.jpg" width="200" alt="Player con i colori del logo, tema chiaro">
+<img src="docs/screenshots/3.jpg" width="200" alt="Preferiti come tasti memoria">
+<img src="docs/screenshots/4.jpg" width="200" alt="Ricerca diretta in Esplora">
+</p>
+
+<sub>Le radio nelle schermate sono inventate.</sub>
+
 - Radio di tutto il mondo da [Radio Browser](https://www.radio-browser.info): le radio compaiono mentre scrivi il nome; oppure scegli il paese, poi (se disponibile) la regione, il genere e l'ordine.
 - Preferiti come i tasti memoria di un'autoradio: griglia numerata da riordinare trascinando (o elenco), con le ultime radio ascoltate in cima.
 - Player come il frontale di una radio: loghi da scorrere e scala di sintonia con la lancetta per cambiare radio, display con artista, titolo, codec, bitrate, frequenza, canali e buffer. I colori sono quelli del logo (disattivabile).

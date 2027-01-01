@@ -5,4 +5,10 @@
 - Esplora: le radio compaiono mentre scrivi
 - Buffer a scelta: avvio rapido, bilanciato o stabile
 - Se la rete cade la radio si ricollega da sola quando torna
-- Corretti: titolo del brano nella notifica e in auto, ripartenza della radio dopo una pausa, tasto indietro dall'equalizzatore, loghi bianchi invisibili
+- Aggiornamenti: all'avvio una finestra avvisa se c'è una versione nuova
+- Corretto: scegliendo un'altra radio dopo una pausa non si sentiva nulla
+- Corretto: nella notifica e in auto restava scritto «In diretta» al posto del brano
+- Corretto: la radio poteva ripartire da sola dopo averla messa in pausa
+- Corretto: se il server staccava, l'app restava ferma su «In pausa»
+- Corretto: dall'equalizzatore il tasto indietro chiudeva il player
+- Corretto: i loghi bianchi non si vedevano
