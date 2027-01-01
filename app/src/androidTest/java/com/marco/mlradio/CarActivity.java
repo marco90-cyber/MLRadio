@@ -22,6 +22,7 @@ public class CarActivity extends Activity {
     private static final String TAG = "AutoFinta";
     private MediaBrowser browser;
     private Intent waiting;
+    private boolean connecting;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -40,12 +41,14 @@ public class CarActivity extends Activity {
             return;
         }
         waiting = intent;
-        if (browser != null) return;
+        if (connecting) return;
+        connecting = true;
         browser = new MediaBrowser(this,
                 new ComponentName("com.marco.mlradio", "com.marco.mlradio.audio.PlaybackService"),
                 new MediaBrowser.ConnectionCallback() {
                     @Override
                     public void onConnected() {
+                        connecting = false;
                         Log.i(TAG, "collegata");
                         run(waiting);
                     }
@@ -53,10 +56,12 @@ public class CarActivity extends Activity {
                     @Override
                     public void onConnectionSuspended() {
                         Log.i(TAG, "collegamento caduto");
+                        browser.disconnect();
                     }
 
                     @Override
                     public void onConnectionFailed() {
+                        connecting = false;
                         Log.e(TAG, "MLRadio rifiuta il collegamento");
                     }
                 }, null);

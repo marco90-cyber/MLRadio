@@ -18,6 +18,8 @@ import com.marco.mlradio.R
 import com.marco.mlradio.data.Logos
 import com.marco.mlradio.data.Station
 import com.marco.mlradio.util.AppLog
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
@@ -29,6 +31,8 @@ import kotlinx.coroutines.launch
 class PlaybackService : MediaLibraryService() {
 
     private var session: MediaLibrarySession? = null
+    private var player: RadioPlayer? = null
+    private val scope = MainScope()
 
     override fun onCreate() {
         super.onCreate()
@@ -37,11 +41,19 @@ class PlaybackService : MediaLibraryService() {
             this, 0, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
-        session = MediaLibrarySession.Builder(this, RadioPlayer(app), AutoLibrary(app))
+        val radio = RadioPlayer(app)
+        session = MediaLibrarySession.Builder(this, radio, AutoLibrary(app))
             .setSessionActivity(openApp)
             .build()
+        // dopo quello della sessione, così l'ultima parola è la sua
+        app.engine.controls.addListener(radio.corrector)
+        player = radio
+        // anche i cambi decisi dall'app senza che il player si muova (nuovo tentativo, rinuncia)
+        scope.launch {
+            snapshotFlow { app.engine.state to app.engine.errorText }.collect { radio.sync() }
+        }
         // il tasto «Metti nei preferiti» cambia aspetto a seconda della radio in ascolto
-        app.appScope.launch {
+        scope.launch {
             snapshotFlow {
                 val st = app.engine.currentStation
                 st?.uuid to (st != null && app.favorites.items.any { it.uuid == st.uuid })
@@ -51,7 +63,7 @@ class PlaybackService : MediaLibraryService() {
         }
         // le schede di Android Auto si aggiornano subito quando cambiano le radio o i loro loghi
         fun follow(id: String, list: () -> List<Station>) {
-            app.appScope.launch {
+            scope.launch {
                 snapshotFlow { list().map { it.uuid to Logos.urlFor(it) } }.distinctUntilChanged().drop(1).collect {
                     session?.notifyChildrenChanged(id, it.size, null)
                 }
@@ -73,6 +85,8 @@ class PlaybackService : MediaLibraryService() {
     }
 
     override fun onDestroy() {
+        scope.cancel()
+        player?.let { (application as MLRadioApp).engine.controls.removeListener(it.corrector) }
         session?.release()
         session = null
         super.onDestroy()
@@ -95,6 +109,39 @@ class PlaybackService : MediaLibraryService() {
 
         override fun isCommandAvailable(command: Int): Boolean =
             extra.contains(command) || super.isCommandAvailable(command)
+
+        // durante i tentativi di ricollegamento ExoPlayer è fermo, ma per auto e notifica la radio sta caricando
+        override fun getPlaybackState(): Int = app.engine.publicState
+
+        private val listeners = ArrayList<Player.Listener>()
+        private var told = Player.STATE_IDLE
+
+        override fun addListener(listener: Player.Listener) {
+            listeners += listener
+            super.addListener(listener)
+        }
+
+        override fun removeListener(listener: Player.Listener) {
+            listeners -= listener
+            super.removeListener(listener)
+        }
+
+        /** Gli eventi portano lo stato di ExoPlayer: se quello da dire è un altro, lo si ripete corretto. */
+        fun sync() {
+            val s = playbackState
+            if (s == told) return
+            told = s
+            for (l in listeners.toList()) l.onPlaybackStateChanged(s)
+        }
+
+        val corrector = object : Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                told = playbackState
+                sync()
+            }
+
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) = sync()
+        }
 
         override fun hasNextMediaItem(): Boolean = app.engine.queue.size > 1
         override fun hasPreviousMediaItem(): Boolean = app.engine.queue.size > 1

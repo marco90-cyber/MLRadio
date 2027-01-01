@@ -42,6 +42,15 @@ verifica "il server stacca mentre c'è un'altra app davanti"
 adb shell am force-stop $P.test; adb shell am force-stop $P
 auto id "mlradio_favorites#custom-fissa"; verifica "app chiusa, scelta di un preferito"
 auto pausa; sleep 15; auto play; verifica "pausa lunga e di nuovo play"
+# la radio è spenta quando la si sceglie: per quattordici secondi l'auto deve vedere «caricamento», poi si parte
+kill $RADIO
+adb shell am force-stop $P.test; adb shell am force-stop $P
+auto id "mlradio_favorites#custom-fissa"
+visti=""; for _ in $(seq 7); do sleep 2; visti="$visti $(stato | grep -oE "[A-Z]+$")/$(in_primo_piano && echo sì || echo no)"; done
+if echo "$visti" | grep -qE "NONE|ERROR|STOPPED|/no"; then bad=1; esito "radio spenta: NON RIUSCITO, stati visti:$visti"; else esito "radio spenta: l'auto vede$visti"; fi
+python3 tools/radio_finta.py 18555 &
+RADIO=$!
+verifica "la radio si riaccende"
 kill $RADIO
 adb pull /sdcard/Android/data/$P/files/prova prova || true
 adb logcat -d -s AndroidRuntime:E AutoFinta:V AS.HardeningEnforcer:V MSessionService:E >> logcat.txt || true

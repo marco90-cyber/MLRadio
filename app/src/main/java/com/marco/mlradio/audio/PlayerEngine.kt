@@ -132,6 +132,9 @@ class PlayerEngine(
     /** La radio scelta non è ancora nel player: al prossimo play va avviata da capo. */
     var needsRestart = false
         private set
+
+    /** True finché nel player c'è l'ultima radio messa lì all'avvio e mai fatta partire (vedi [prime]). */
+    private var primed = false
     private var online = true
     private var networkErrorAt = 0L
 
@@ -349,6 +352,20 @@ class PlayerEngine(
 
     // ------------------------------------------------------------------ stato
 
+    /**
+     * Lo stato da dire a notifica e auto. Fra un tentativo e l'altro ExoPlayer è fermo, ma per chi ascolta la
+     * radio sta caricando: dirlo evita che lo schermo dell'auto si svuoti e che Android tolga il primo piano
+     * al servizio, che poi dal sottofondo non potrebbe più riprenderselo.
+     */
+    val publicState: Int
+        get() {
+            val s = player.playbackState
+            if (s != Player.STATE_IDLE && s != Player.STATE_ENDED) return s
+            if (errorText != null || primed || player.mediaItemCount == 0) return s
+            val waiting = (retry != null || resolving) && player.playWhenReady
+            return if (waiting || needsRestart) Player.STATE_BUFFERING else s
+        }
+
     private fun refreshState() {
         state = when {
             errorText != null -> EngineState.ERROR
@@ -500,6 +517,7 @@ class PlayerEngine(
         if (st.url.isBlank()) return
         urls = listOf(st.url)
         urlIndex = 0
+        primed = true
         player.setMediaItem(StationItems.playItem(st, st.url, queueList))
         needsRestart = true
     }
@@ -576,6 +594,7 @@ class PlayerEngine(
     private fun setItem(st: Station, url: String, insist: Boolean = false) {
         established = insist
         connectedAt = 0L
+        primed = false
         player.setMediaItem(StationItems.playItem(st, url, queueList))
         player.prepare()
         // dal player con le dissolvenze: dopo una pausa il volume è a zero e va riportato su
@@ -598,6 +617,7 @@ class PlayerEngine(
         // scelta fatta in auto: annulla quello che l'app stava ancora cercando
         cancelPending()
         needsRestart = false
+        primed = false
         notice = null
         networkErrorAt = 0L
         currentStation = st
