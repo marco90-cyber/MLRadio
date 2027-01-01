@@ -27,13 +27,18 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
 
+/** L'app senza il servizio di riproduzione, che fuori da Android non si può avviare. */
+class ScreenshotApp : MLRadioApp() {
+    override fun connectPlayback() {}
+}
+
 /**
  * Disegna le schermate vere dell'app con radio inventate e le salva in app/build/schermate.
  * Non fa parte dei test normali: parte con -Pschermate (vedi .github/workflows/build.yml).
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [34], application = MLRadioApp::class, qualifiers = "w411dp-h891dp-xhdpi")
+@Config(sdk = [34], application = ScreenshotApp::class, qualifiers = "w411dp-h891dp-xhdpi")
 class ScreenshotTest {
     @get:Rule
     val rule = createAndroidComposeRule<ComponentActivity>()

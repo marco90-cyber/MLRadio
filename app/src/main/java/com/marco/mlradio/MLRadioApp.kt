@@ -16,7 +16,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
-class MLRadioApp : Application() {
+open class MLRadioApp : Application() {
 
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
@@ -56,12 +56,15 @@ class MLRadioApp : Application() {
         haptics = Haptics(this, settings)
         engine = PlayerEngine(this, settings, history, recent, appScope)
         engine.restoreQueue(favorites.items)
-        engine.connectService()
+        connectPlayback()
         ConnectionResume.register(this, engine, settings)
 
         appScope.launch { refreshFavorites() }
         AppLog.i("App", "Avvio completato: ${favorites.items.size} preferiti, ${custom.items.size} radio personali")
     }
+
+    /** Separata perché nel disegno delle schermate (ScreenshotTest) il servizio non esiste. */
+    protected open fun connectPlayback() = engine.connectService()
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
