@@ -63,6 +63,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -134,7 +135,7 @@ private fun RecentRow(env: AppEnv, recent: List<Station>, side: Dp) {
                 Column(
                     Modifier
                         .width(68.dp)
-                        .clip(KeyShape)
+                        .clip(RecentShape)
                         .clickable(onClickLabel = "Ascolta") { env.playRecent(st) },
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
@@ -151,6 +152,7 @@ private fun RecentRow(env: AppEnv, recent: List<Station>, side: Dp) {
 }
 
 private const val KEY = "f-"
+private val RecentShape = RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp, bottomStart = 4.dp, bottomEnd = 4.dp)
 private val KeyShape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 6.dp, bottomEnd = 6.dp)
 
 /** Spostamento di un tasto memoria: tiene l'ordine provvisorio finché non si lascia il dito. */
@@ -269,13 +271,23 @@ private fun MemoryKeys(env: AppEnv, favs: List<Station>, recent: List<Station>) 
         LazyVerticalGrid(
             columns = GridCells.Fixed(columns),
             state = grid,
-            modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
-            contentPadding = PaddingValues(bottom = 20.dp),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 20.dp),
             horizontalArrangement = Arrangement.spacedBy(gap),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             if (recent.isNotEmpty()) {
-                item(key = "recent", span = { GridItemSpan(maxLineSpan) }) { RecentRow(env, recent, 0.dp) }
+                item(key = "recent", span = { GridItemSpan(maxLineSpan) }) {
+                    // arriva fino ai bordi dello schermo anche dentro i margini della griglia
+                    Box(
+                        Modifier.layout { measurable, c ->
+                            val out = 16.dp.roundToPx()
+                            val w = c.maxWidth + out * 2
+                            val p = measurable.measure(c.copy(minWidth = w, maxWidth = w))
+                            layout(c.maxWidth, p.height) { p.place(-out, 0) }
+                        }
+                    ) { RecentRow(env, recent, 16.dp) }
+                }
                 item(key = "title", span = { GridItemSpan(maxLineSpan) }) {
                     Text(
                         "I tuoi preferiti", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold,
@@ -360,7 +372,9 @@ private fun MemoryKey(
         ) {
             StationLogo(
                 st, size,
-                if (playing) Modifier.border(3.dp, cs.primary, logoShape(size)) else Modifier
+                // anello staccato dal logo: si vede anche quando il logo ha lo stesso colore
+                if (playing) Modifier.border(3.dp, cs.primary, logoShape(size)).border(6.dp, cs.surface, logoShape(size))
+                else Modifier
             )
             Spacer(Modifier.height(6.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {

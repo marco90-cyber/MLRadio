@@ -77,17 +77,37 @@ fun RadioPlaceholder(size: Dp, modifier: Modifier = Modifier) {
     }
 }
 
+/** Parole che non distinguono una radio dall'altra. */
+private val GenericWords = setOf(
+    "radio", "fm", "am", "web", "the", "la", "il", "lo", "di", "del", "della", "de", "der", "die", "das", "le", "el",
+    "station", "online", "tv",
+)
+
+/** Nome breve per la scala di sintonia: «Radio Deejay» → Deejay, «RTL 102.5» → RTL 102.5, «Radio 105» → 105. */
+fun dialLabel(name: String, max: Int = 10): String {
+    val words = name.split(Regex("[\\s|/_,;:()\\[\\]–—]+|\\s-\\s")).map { it.trim('-', '.', '*', '"') }.filter { it.isNotBlank() }
+    val useful = words.filter { it.lowercase() !in GenericWords }.ifEmpty { words }
+    var out = useful.firstOrNull() ?: return name.trim().take(max)
+    if (out.length > max) return out.take(max - 1) + "…"
+    for (w in useful.drop(1)) {
+        if (out.length + 1 + w.length > max) break
+        out += " $w"
+    }
+    return out
+}
+
 /** Iniziali o numero della radio per il segnaposto: «Radio 105 - Zoo» → 105, «Radio Kiss Kiss» → KK. */
 fun stationInitials(name: String): String {
-    val stop = setOf("radio", "fm", "am", "web", "the", "la", "il", "lo", "di", "del", "della", "de", "der", "die", "das", "le", "el", "station", "online", "tv")
     val words = name.split(Regex("[^\\p{L}\\p{N}%]+")).filter { it.isNotBlank() }
-    val useful = words.filter { it.lowercase() !in stop }.ifEmpty { words }
+    val useful = words.filter { it.lowercase() !in GenericWords }.ifEmpty { words }
     val first = useful.firstOrNull() ?: return "R"
     // numeri e sigle brevi si mostrano interi (105, R101, M2O, RDS, RTL)
     if (first.any { it.isDigit() } || (first.length <= 4 && first.all { !it.isLetter() || it.isUpperCase() })) {
         return first.take(4).uppercase()
     }
     val second = useful.getOrNull(1)
+    // «Onda 97» si riconosce dal numero più che dalle iniziali
+    if (second != null && second.length in 2..4 && second.all { it.isDigit() }) return second
     return (first.take(1) + (second?.take(1) ?: "")).uppercase()
 }
 

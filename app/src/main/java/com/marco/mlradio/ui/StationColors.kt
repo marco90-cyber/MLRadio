@@ -148,8 +148,9 @@ fun stationScheme(base: ColorScheme, tint: Tint, dark: Boolean): ColorScheme {
     val h = tint.hue
     val s = tint.sat.coerceIn(0.35f, 0.85f)
     val s2 = s * 0.38f
-    val n = s * 0.16f
-    val nv = s * 0.24f
+    // nelle superfici chiare serve più saturazione per lo stesso effetto, altrimenti sembrano grigie
+    val n = s * if (dark) 0.18f else 0.42f
+    val nv = s * if (dark) 0.24f else 0.30f
     fun p(t: Int) = toneOf(h, s, t)
     fun q(t: Int) = toneOf(h, s2, t)
     fun k(t: Int) = toneOf(h, n, t)
@@ -157,10 +158,10 @@ fun stationScheme(base: ColorScheme, tint: Tint, dark: Boolean): ColorScheme {
     return if (!dark) base.copy(
         primary = p(40), onPrimary = Color.White, primaryContainer = p(88), onPrimaryContainer = p(12),
         secondary = q(40), onSecondary = Color.White, secondaryContainer = q(88), onSecondaryContainer = q(14),
-        background = k(97), onBackground = k(10), surface = k(97), onSurface = k(10),
+        background = k(98), onBackground = k(10), surface = k(98), onSurface = k(10),
         surfaceVariant = v(90), onSurfaceVariant = v(32), surfaceTint = p(40),
-        surfaceContainerLowest = Color.White, surfaceContainerLow = k(95), surfaceContainer = k(93),
-        surfaceContainerHigh = k(91), surfaceContainerHighest = k(89),
+        surfaceContainerLowest = Color.White, surfaceContainerLow = k(96), surfaceContainer = k(94),
+        surfaceContainerHigh = k(92), surfaceContainerHighest = k(90),
         outline = v(48), outlineVariant = v(78),
     ) else base.copy(
         primary = p(80), onPrimary = p(18), primaryContainer = p(30), onPrimaryContainer = p(92),

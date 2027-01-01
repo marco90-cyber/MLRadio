@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
@@ -85,6 +86,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
@@ -186,11 +188,18 @@ private fun PlayerBody(env: AppEnv, st: Station?) {
             .graphicsLayer { translationY = pull }
             .drawBehind { drawRect(Brush.verticalGradient(0f to glow, 0.62f to ground)) }
             .blockTouches()
-            .safeDrawingPadding()
+            .safeDrawingPadding(),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+      // logo, frontale e informazioni scorrono; i comandi restano fermi in basso, sempre a portata di dito
+      Column(
+        Modifier
+            .weight(1f)
+            .fillMaxWidth()
             .nestedScroll(sheet)
             .verticalScroll(rememberScrollState()),
         horizontalAlignment = Alignment.CenterHorizontally
-    ) {
+      ) {
         val stations = remember(engine.queue, st?.uuid) {
             val q = engine.queue
             if (q.any { it.uuid == st?.uuid }) q else listOfNotNull(st)
@@ -204,15 +213,17 @@ private fun PlayerBody(env: AppEnv, st: Station?) {
         } else {
             key(stations) { Tuner(env, st, stations) }
         }
-        Spacer(Modifier.height(20.dp))
-        Controls(env, st)
-        Spacer(Modifier.height(10.dp))
-        VolumeRow(engine)
         if (st != null) {
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(14.dp))
             StationDetails(st) { url -> openUrl(ctx, url) }
         }
-        Spacer(Modifier.height(24.dp))
+        Spacer(Modifier.height(14.dp))
+      }
+      Spacer(Modifier.height(10.dp))
+      Controls(env, st)
+      Spacer(Modifier.height(4.dp))
+      VolumeRow(engine)
+      Spacer(Modifier.height(12.dp))
     }
 }
 
@@ -283,7 +294,9 @@ private fun Tuner(env: AppEnv, st: Station, stations: List<Station>) {
     }
 
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val art = (maxWidth * 0.56f).coerceIn(150.dp, 260.dp)
+        // sugli schermi bassi il logo si rimpicciolisce per lasciare posto al display
+        val tall = LocalConfiguration.current.screenHeightDp.dp
+        val art = minOf(maxWidth * 0.56f, tall * 0.26f).coerceIn(130.dp, 300.dp)
         HorizontalPager(
             state = pager,
             contentPadding = PaddingValues(horizontal = (maxWidth - art) / 2),
@@ -338,7 +351,7 @@ private fun Tuner(env: AppEnv, st: Station, stations: List<Station>) {
     Surface(
         shape = RoundedCornerShape(28.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+        modifier = Modifier.widthIn(max = PanelMax).fillMaxWidth().padding(horizontal = 16.dp)
     ) {
         Column {
             if (stations.size > 1) {
@@ -481,6 +494,9 @@ private fun StreamData(engine: PlayerEngine, st: Station) {
     }
 }
 
+/** Sui tablet i pannelli non si allargano oltre questa misura. */
+private val PanelMax = 600.dp
+
 private val DatumStyle = TextStyle(fontFamily = DialFont, fontSize = 17.sp, lineHeight = 20.sp, fontFeatureSettings = "tnum")
 
 @Composable
@@ -496,7 +512,7 @@ private fun Controls(env: AppEnv, st: Station?) {
     val engine = env.engine
     val cs = MaterialTheme.colorScheme
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+        Modifier.widthIn(max = 480.dp).fillMaxWidth().padding(horizontal = 16.dp),
         horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically
     ) {
         val isFav = st != null && env.favorites.items.any { it.uuid == st.uuid }
@@ -536,7 +552,7 @@ private fun Controls(env: AppEnv, st: Station?) {
 
 @Composable
 private fun VolumeRow(engine: PlayerEngine) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.widthIn(max = 480.dp).fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = { engine.toggleMute() }) {
             Icon(
                 when {
@@ -565,7 +581,7 @@ private fun StationDetails(st: Station, open: (String) -> Unit) {
     Surface(
         shape = RoundedCornerShape(28.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+        modifier = Modifier.widthIn(max = PanelMax).fillMaxWidth().padding(horizontal = 16.dp)
     ) {
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("Informazioni sulla radio", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)

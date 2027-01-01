@@ -60,9 +60,9 @@ fun TuningDial(
     val scope = rememberCoroutineScope()
     val tune by rememberUpdatedState(onTune)
     val stepPx = with(LocalDensity.current) { Step.toPx() }
-    val labels = remember(stations) { stations.map { stationInitials(it.name) } }
+    val labels = remember(stations) { stations.map { dialLabel(it.name) } }
     val measurer = rememberTextMeasurer(cacheSize = 48)
-    val style = TextStyle(fontFamily = DialFont, fontSize = 20.sp)
+    val style = TextStyle(fontFamily = DialFont, fontSize = 19.sp)
     val cs = MaterialTheme.colorScheme
     val needle = cs.primary
     val strong = cs.onSurface
@@ -141,7 +141,7 @@ fun TuningDial(
                 val near = 1f - abs(far).coerceIn(0f, 1f)
                 val text = measurer.measure(labels[i / MINOR], style, maxLines = 1, softWrap = false)
                 val y = 12.dp.toPx()
-                scale(0.78f + 0.30f * near, pivot = Offset(x, y + text.size.height / 2f)) {
+                scale(0.80f + 0.25f * near, pivot = Offset(x, y + text.size.height / 2f)) {
                     drawText(text, lerp(soft, needle, near), Offset(x - text.size.width / 2f, y), alpha = fade)
                 }
             }

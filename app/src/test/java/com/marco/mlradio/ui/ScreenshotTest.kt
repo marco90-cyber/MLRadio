@@ -169,6 +169,19 @@ class ScreenshotTest {
     }
 
     @Test
+    @Config(qualifiers = "w800dp-h1280dp-hdpi")
+    fun playerTablet() = shoot("10-player-tablet", false) {
+        listen(3, "Luna Verdi - Marea di settembre", cover()); env.showPlayer = true
+    }
+
+    @Test
+    fun playerError() = shoot("11-player-errore", true) {
+        listen(6, state = EngineState.ERROR)
+        set(env.engine, "ErrorText", String::class.java, "Sei senza rete. La radio riparte appena torna.")
+        env.showPlayer = true
+    }
+
+    @Test
     fun favoritesDark() = shoot("5-preferiti-scuro", true) { listen(5, "Luna Verdi - Marea di settembre") }
 
     @Test
