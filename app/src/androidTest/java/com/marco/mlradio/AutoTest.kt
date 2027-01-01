@@ -106,6 +106,12 @@ class AutoTest {
         while (!ui(done)) {
             val e = app.engine
             if (System.currentTimeMillis() > end) {
+                val sh = { c: String ->
+                    android.os.ParcelFileDescriptor.AutoCloseInputStream(inst.uiAutomation.executeShellCommand(c)).use { String(it.readBytes()) }
+                }
+                note("DIAGNOSI $what: playWhenReady=${ui { e.player.playWhenReady }} stato=${ui { e.player.playbackState }}")
+                note(sh("dumpsys audio").lines().filter { l -> "ocus" in l }.takeLast(25).joinToString("\n"))
+                note(sh("logcat -d -t 400").lines().filter { l -> "ocus" in l || "oreground" in l }.takeLast(15).joinToString("\n"))
                 throw AssertionError("$what: stato ${ui { e.state }}, radio ${ui { e.currentStation?.name }}, errore ${ui { e.errorText }}")
             }
             Thread.sleep(100)

@@ -35,7 +35,8 @@ class DiskCache(private val dir: File, private val maxFiles: Int = 80) {
         val f = file(key)
         synchronized(locks.getOrPut(key) { Any() }) {
             val age = now - f.lastModified()
-            if (f.exists() && age in 0..maxAgeMs) read(f)?.let { return it }
+            // un'età appena negativa capita quando due richieste arrivano insieme e una ha aspettato l'altra
+            if (f.exists() && age in -60_000L..maxAgeMs) read(f)?.let { return it }
             val fresh = try {
                 fetch()
             } catch (e: Exception) {

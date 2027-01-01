@@ -248,6 +248,11 @@ class PlayerEngine(
             }
 
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                AppLog.i("Audio", (if (playWhenReady) "Play" else "Pausa") + when (reason) {
+                    Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS -> ": un'altra app usa l'audio"
+                    Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY -> ": cuffie o Bluetooth scollegati"
+                    else -> ""
+                })
                 if (!playWhenReady) {
                     pauseStartedAt = SystemClock.elapsedRealtime()
                     // in pausa durante un collegamento: niente ripartenze a sorpresa

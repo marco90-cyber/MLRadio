@@ -17,6 +17,7 @@ import com.marco.mlradio.MainActivity
 import com.marco.mlradio.R
 import com.marco.mlradio.data.Logos
 import com.marco.mlradio.data.Station
+import com.marco.mlradio.util.AppLog
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
@@ -101,6 +102,7 @@ class PlaybackService : MediaLibraryService() {
         // se la radio scelta non è ancora partita (pausa durante il collegamento) va avviata, non ripresa
         override fun play() {
             if (app.engine.needsRestart) app.engine.resume() else super.play()
+            if (!super.getPlayWhenReady() && !app.engine.wantsPlay) AppLog.w("Audio", "Android non ha concesso l'audio")
         }
 
         override fun setPlayWhenReady(playWhenReady: Boolean) {
